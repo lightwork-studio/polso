@@ -102,6 +102,11 @@ describe("app source", () => {
     ]) {
       expect(imports).toContain(call);
       expect(outside).not.toContain(call);
+      // Not renamed on import, and used once, inside healthKitWake (wherever code is added).
+      expect(imports).not.toMatch(new RegExp(`\b${call}s+as\b`));
+      const uses = adapter.slice(imports.length).split(call).length - 1;
+      expect(uses).toBe(1);
+      expect(adapter.indexOf(call, imports.length)).toBeGreaterThan(wake);
     }
     // Stopping clears the library's watch and switches HealthKit's own delivery off.
     const stop = adapter.slice(adapter.indexOf("async stopWatching()", wake));

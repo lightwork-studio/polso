@@ -202,6 +202,8 @@ describe("sync controller", () => {
       source,
       canRead: async () => server.canRead,
       wake: quietWake(),
+      isPaused: async () => false,
+      setPaused: async () => undefined,
       randomId: () => "pairing-1",
       deviceName: "iPhone",
     };
@@ -529,6 +531,8 @@ describe("sync controller races", () => {
       },
       canRead: async () => true,
       wake: quietWake(),
+      isPaused: async () => false,
+      setPaused: async () => undefined,
       randomId: () => "id",
       deviceName: "iPhone",
     };
@@ -615,6 +619,7 @@ describe("syncing in the background", () => {
     let pairing: Pairing | null = null;
     const uploads: string[] = [];
     const wake = quietWake(readable);
+    const paused = { value: false };
     const deps: SyncDeps = {
       loadPairing: async () => pairing,
       savePairing: async (p) => {
@@ -644,10 +649,14 @@ describe("syncing in the background", () => {
       },
       canRead: async () => true,
       wake,
+      isPaused: async () => paused.value,
+      setPaused: async (value) => {
+        paused.value = value;
+      },
       randomId: () => "id",
       deviceName: "iPhone",
     };
-    return { deps, wake, uploads };
+    return { deps, wake, uploads, paused };
   }
   const link = { server: "https://polso.example.com", code: CODE };
 
@@ -763,25 +772,43 @@ describe("syncing in the background", () => {
     // A fresh launch: unpairing loads the pairing, which starts watching, then unpairs.
     const unpairing = controller.unpair(false);
     await vi.waitFor(() => expect(log).toContain("watch"));
-    await unpairing;
+    // The unpair's clear waits for the watch HealthKit is still taking, then runs after it.
     finish();
+    await unpairing;
     await vi.waitFor(() => expect(log.at(-1)).toBe("stop"));
+    expect(log.lastIndexOf("stop")).toBeGreaterThan(log.lastIndexOf("watch"));
     expect(log).not.toContain("listen");
   });
 
-  it("watches again when a failed erase keeps the pairing", async () => {
-    const { deps, wake } = wakeSetup();
-    const controller = new SyncController({
+  it("pauses sending after a failed erase, also across launches, until the person syncs", async () => {
+    const { deps, wake, uploads, paused } = wakeSetup();
+    let erase = async (): Promise<string> =>
+      Promise.reject(new SyncError("unavailable", "offline"));
+    const withErase: SyncDeps = {
       ...deps,
-      client: (url, token) => ({
-        ...deps.client(url, token),
-        reset: async () => Promise.reject(new SyncError("unavailable", "offline")),
-      }),
-    });
+      client: (url, token) => ({ ...deps.client(url, token), reset: () => erase() }),
+    };
+    const controller = new SyncController(withErase);
     await controller.pair(link);
-    await vi.waitFor(() => expect(wake.watched).toHaveLength(1));
+    await controller.sync();
+    await vi.waitFor(() => expect(wake.listening).toBe(1));
     await expect(controller.unpair(true)).rejects.toThrow("offline");
-    await vi.waitFor(() => expect(wake.watched).toHaveLength(2));
+    expect(paused.value).toBe(true);
+    expect(controller.getView().status.name).toBe("paused");
+    expect(wake.listening).toBe(0);
+    // A wake, opening Polso, or a new launch: nothing goes out.
+    const before = uploads.length;
+    wake.change();
+    await controller.sync();
+    const relaunched = new SyncController(withErase);
+    await relaunched.sync();
+    expect(relaunched.getView().status.name).toBe("paused");
+    expect(uploads.length).toBe(before);
+    // Sync now ends the pause and watches again.
+    erase = async () => "g1";
+    await relaunched.syncNow();
+    expect(paused.value).toBe(false);
+    expect(uploads.length).toBeGreaterThan(before);
     await vi.waitFor(() => expect(wake.listening).toBe(1));
   });
 

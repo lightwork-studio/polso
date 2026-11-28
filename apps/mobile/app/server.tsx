@@ -17,6 +17,7 @@ function statusText(view: SyncView): string {
         ? `Sending… ${view.status.sent.toLocaleString()} records so far.`
         : "Sending…";
     case "failed":
+    case "paused":
       return view.status.message;
     case "idle":
       return view.lastSyncAt
@@ -122,7 +123,12 @@ export default function Server() {
       contentContainerStyle={styles.content}
     >
       <Text style={[styles.title, text]}>{hostOf(view.server)}</Text>
-      <Text style={[styles.body, view.status.name === "failed" ? warning : text]}>
+      <Text
+        style={[
+          styles.body,
+          view.status.name === "failed" || view.status.name === "paused" ? warning : text,
+        ]}
+      >
         {statusText(view)}
       </Text>
       {view.skipped && view.status.name === "idle" ? (
@@ -136,7 +142,7 @@ export default function Server() {
       <View style={styles.buttons}>
         <Button
           label="Sync now"
-          onPress={() => void syncController.sync()}
+          onPress={() => void syncController.syncNow()}
           colors={colors}
           disabled={syncing}
         />
