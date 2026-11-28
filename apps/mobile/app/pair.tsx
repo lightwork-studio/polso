@@ -73,7 +73,8 @@ export default function Pair() {
       </Text>
       {current && current !== link.server ? (
         <Text style={[styles.note, { color: colors.accent }]}>
-          This replaces {hostOf(current)}, which Polso sends your data to now.
+          This replaces {hostOf(current)}, which Polso sends your data to now. That server keeps its
+          copy; to erase it, unpair there first with Erase its copy.
         </Text>
       ) : null}
       {problem ? <Text style={[styles.note, { color: colors.accent }]}>{problem}</Text> : null}

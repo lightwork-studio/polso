@@ -64,6 +64,23 @@ describe("sync client", () => {
     expect(error.message.length).toBeLessThanOrEqual("The server said: ".length + 201);
   });
 
+  it("refuses an answer that came through a redirect", async () => {
+    const redirected = vi.fn(async () => {
+      const response = new Response(JSON.stringify({ generation: "g" }), { status: 200 });
+      Object.defineProperty(response, "redirected", { value: true });
+      return response;
+    });
+    const client = httpClient("https://s", () => "tok", redirected);
+    await expect(client.upload({})).rejects.toMatchObject({ kind: "refused" });
+  });
+
+  it("keeps the server's message on one line, without control characters", async () => {
+    const sneaky = "ok\n\n\nPolso: your pairing expired.‮evil";
+    const client = httpClient("https://s", () => "tok", respond(400, { error: sneaky }));
+    const error = (await client.upload({}).catch((e: unknown) => e)) as Error;
+    expect(error.message).toBe("The server said: ok Polso: your pairing expired. evil");
+  });
+
   it("stops when asked, before or during a request", async () => {
     const stopped = new AbortController();
     stopped.abort();
@@ -419,5 +436,148 @@ describe("sync controller", () => {
     await Promise.all([controller.sync(), controller.sync(), controller.sync()]);
     // One run: the first one goes, the next two join one queued run.
     expect(server.tokens.length - before).toBeLessThanOrEqual(2);
+  });
+});
+
+describe("sync controller races", () => {
+  const CODE2 = "Zz3dEf6hIj9lMn2pQr5tUv8xYz1bCd4fGh7jKl0nPq_";
+  /** A Health-access check that waits until opened, and says when a run reached it. */
+  function slowRead() {
+    let open: () => void = () => undefined;
+    let reached: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const entered = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    let calls = 0;
+    return {
+      canRead: async () => {
+        calls++;
+        // The first check is pairing's own sync; later ones pass at once.
+        if (calls === 1) {
+          reached();
+          await gate;
+        }
+        return true;
+      },
+      entered,
+      open: () => open(),
+    };
+  }
+  function recordingDeps() {
+    const calls: string[] = [];
+    let pairing: Pairing | null = null;
+    const deps: SyncDeps = {
+      loadPairing: async () => pairing,
+      savePairing: async (p) => {
+        pairing = p;
+      },
+      deletePairing: async () => {
+        pairing = null;
+      },
+      // No generation yet, so a run starts by erasing the server's copy: a run that slipped
+      // past a stop would show here, since this fake's reset ignores the stop signal.
+      loadState: async () => ({ anchors: {} }),
+      saveState: async () => undefined,
+      deleteState: async () => undefined,
+      client: (url) => ({
+        pair: async () => `token-for-${url}`,
+        upload: async () => {
+          calls.push(`upload ${url}`);
+          return "g1";
+        },
+        reset: async () => {
+          calls.push(`reset ${url}`);
+          return "g1";
+        },
+      }),
+      source: {
+        types: async () => [],
+        changes: async () => ({ samples: [], workouts: [], deleted: [], anchor: "a" }),
+        dailyStats: async () => [],
+        characteristics: async () => ({}),
+        timeZone: () => "UTC",
+        dayOf: (d) => d.toISOString().slice(0, 10),
+      },
+      canRead: async () => true,
+      randomId: () => "id",
+      deviceName: "iPhone",
+    };
+    return { deps, calls };
+  }
+  const A = { server: "https://a.example", code: CODE };
+  const B = { server: "https://b.example", code: CODE2 };
+
+  it("sends nothing to a server unpaired while a sync checks Health access", async () => {
+    const { deps, calls } = recordingDeps();
+    const gate = slowRead();
+    const controller = new SyncController({ ...deps, canRead: gate.canRead });
+    await controller.pair(A);
+    const syncing = controller.sync();
+    await gate.entered;
+    const unpairing = controller.unpair(false);
+    gate.open();
+    await syncing;
+    await unpairing;
+    expect(calls).toEqual([]);
+  });
+
+  it("sends nothing more to the earlier server once pairing elsewhere starts", async () => {
+    const { deps, calls } = recordingDeps();
+    const gate = slowRead();
+    const controller = new SyncController({ ...deps, canRead: gate.canRead });
+    await controller.pair(A);
+    const syncing = controller.sync();
+    await gate.entered;
+    const pairing = controller.pair(B);
+    gate.open();
+    await syncing;
+    await pairing;
+    await controller.sync();
+    expect(calls.filter((c) => c.endsWith(A.server))).toEqual([]);
+    expect(calls.some((c) => c.endsWith(B.server))).toBe(true);
+  });
+
+  it("isn't left on Sending after a failed pairing, and syncs the earlier server again", async () => {
+    const { deps, calls } = recordingDeps();
+    let refuse = false;
+    let hold: Promise<void> | undefined;
+    let release: () => void = () => undefined;
+    const controller = new SyncController({
+      ...deps,
+      client: (url, token) => ({
+        ...deps.client(url, token),
+        pair: async () => {
+          if (refuse) throw new SyncError("unpaired", "That code doesn't work.");
+          return "t";
+        },
+        upload: async (changes, signal) => {
+          if (hold) await hold;
+          return deps.client(url, token).upload(changes, signal);
+        },
+      }),
+    });
+    await controller.pair(A);
+    await controller.sync();
+    // A sync is mid-upload when pairing with B starts, and B refuses the code.
+    hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    refuse = true;
+    const syncing = controller.sync();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const pairing = controller.pair(B).catch(() => undefined);
+    hold = undefined;
+    release();
+    await syncing;
+    await pairing;
+    const before = calls.length;
+    // Without anyone asking: the earlier server is back and syncing again.
+    await vi.waitFor(() => expect(calls.length).toBeGreaterThan(before));
+    await vi.waitFor(() =>
+      expect(controller.getView()).toMatchObject({ server: A.server, status: { name: "idle" } }),
+    );
   });
 });

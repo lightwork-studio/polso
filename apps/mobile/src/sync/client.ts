@@ -82,7 +82,12 @@ async function errorText(response: Response): Promise<string> {
     const body = (await response.json()) as { error?: unknown };
     if (typeof body.error === "string" && body.error.trim() !== "") {
       // Marked as the server's words, and kept short: it's shown as is.
-      const text = body.error.trim();
+      // On one line, without control or direction characters that could pass the server's text
+      // off as Polso's own.
+      const text = body.error
+        .replace(/[\p{Cc}\p{Cf}]+/gu, " ")
+        .replace(/\s+/g, " ")
+        .trim();
       return `The server said: ${text.length > MAX_MESSAGE ? `${text.slice(0, MAX_MESSAGE)}…` : text}`;
     }
   } catch {
@@ -129,6 +134,10 @@ export function httpClient(
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener("abort", stop);
+    }
+    // Expo's fetch refuses redirects; this catches a fetch that followed one anyway.
+    if (response.redirected) {
+      throw new SyncError("refused", "The server redirected the request. Polso doesn't follow it.");
     }
     if (response.ok) {
       try {

@@ -63,7 +63,7 @@ export default function Server() {
       },
       (error: unknown) =>
         setProblem(
-          `Nothing changed. ${error instanceof SyncError ? error.message : "Polso couldn't forget the server."}`,
+          `Couldn't finish unpairing. ${error instanceof SyncError ? error.message : "Polso couldn't forget the server."}`,
         ),
     );
   };

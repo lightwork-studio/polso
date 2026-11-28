@@ -21,34 +21,64 @@ function isPairing(value: unknown): value is Pairing {
   return typeof p?.server === "string" && typeof p.token === "string" && typeof p.id === "string";
 }
 
+/**
+ * Marks the pairing as this installation's. Documents go when Polso is deleted, the Keychain
+ * doesn't; a pairing without its marker was left by a deleted Polso and isn't used, so deleting
+ * Polso stops sending for good.
+ */
+const markerFile = () => new File(Paths.document, "sync-pairing");
+
+async function readState(file: File, pairingId: string): Promise<SyncState | undefined> {
+  if (!file.exists) return undefined;
+  try {
+    const saved = JSON.parse(await file.text()) as { pairing?: string; state?: SyncState };
+    return saved.pairing === pairingId && saved.state ? saved.state : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The app's one sync controller. */
 export const syncController = new SyncController({
   async loadPairing() {
     const text = await SecureStore.getItemAsync(PAIRING_KEY, keychain);
     if (!text) return null;
+    let pairing: Pairing | null = null;
     try {
       const value: unknown = JSON.parse(text);
-      return isPairing(value) ? value : null;
+      if (isPairing(value)) pairing = value;
     } catch {
+      // Not a pairing this version wrote.
+    }
+    const marker = markerFile();
+    if (!pairing || !marker.exists || (await marker.text()) !== pairing.id) {
+      await SecureStore.deleteItemAsync(PAIRING_KEY, keychain);
       return null;
     }
+    return pairing;
   },
-  savePairing: (pairing) =>
-    SecureStore.setItemAsync(PAIRING_KEY, JSON.stringify(pairing), keychain),
-  deletePairing: () => SecureStore.deleteItemAsync(PAIRING_KEY, keychain),
+  async savePairing(pairing) {
+    const marker = markerFile();
+    if (!marker.exists) marker.create();
+    await marker.write(pairing.id);
+    await SecureStore.setItemAsync(PAIRING_KEY, JSON.stringify(pairing), keychain);
+  },
+  async deletePairing() {
+    await SecureStore.deleteItemAsync(PAIRING_KEY, keychain);
+    const marker = markerFile();
+    if (marker.exists) marker.delete();
+  },
 
+  // The newer copy wins: a save that was cut off between writing it and moving it into place
+  // (the move deletes the old file first) leaves it next to the file, or in its place.
   async loadState(pairingId) {
-    const file = stateFile();
-    if (!file.exists) return { anchors: {} };
-    try {
-      const saved = JSON.parse(await file.text()) as { pairing?: string; state?: SyncState };
-      return saved.pairing === pairingId && saved.state ? saved.state : { anchors: {} };
-    } catch {
-      return { anchors: {} };
-    }
+    return (
+      (await readState(nextStateFile(), pairingId)) ??
+      (await readState(stateFile(), pairingId)) ?? { anchors: {} }
+    );
   },
-  // Written next to the file, then moved over it: a phone that dies mid-write keeps the old
-  // state rather than a broken one, which would mean sending everything again.
+  // Written next to the file, then moved over it, so a phone that dies mid-write keeps a whole
+  // copy rather than a broken one, which would mean sending everything again.
   async saveState(pairingId, state) {
     const next = nextStateFile();
     if (!next.exists) next.create();
@@ -56,8 +86,7 @@ export const syncController = new SyncController({
     await next.move(stateFile(), { overwrite: true });
   },
   async deleteState() {
-    const file = stateFile();
-    if (file.exists) file.delete();
+    for (const file of [stateFile(), nextStateFile()]) if (file.exists) file.delete();
   },
 
   client: (server, token) => httpClient(server, token),

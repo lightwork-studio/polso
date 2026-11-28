@@ -203,7 +203,10 @@ export class SyncEngine {
         if (endsRun(error)) throw error;
         failed.push({
           label: type.label,
-          message: error instanceof SyncError ? error.message : "HealthKit couldn't read it.",
+          message:
+            error instanceof SyncError
+              ? error.message
+              : "Couldn't read it from Health, or couldn't save progress.",
         });
       }
     }
@@ -217,7 +220,9 @@ export class SyncEngine {
     send: (changes: Upload) => Promise<void>,
     report: (records: number) => void,
   ): Promise<void> {
-    const firstTime = state().anchors[type.id] === undefined;
+    const firstTime =
+      state().anchors[type.id] === undefined || state().statsOwed?.[type.id] !== undefined;
+    const fresh = state().anchors[type.id] === undefined;
     for (;;) {
       const changes = await this.source.changes(type, state().anchors[type.id], BATCH);
       const days = this.daysOf(changes);
@@ -236,6 +241,9 @@ export class SyncEngine {
       if (!firstTime && type.kind === "quantity" && (days || changes.deleted.length > 0)) {
         await this.sendStats(type, this.statsRange(days, changes.deleted.length > 0), send);
       }
+      // An empty first answer leaves no anchor: for a type without read access, HealthKit's
+      // anchor could pass records that granting access later would reveal.
+      if (fresh && records === 0 && changes.deleted.length === 0) break;
       let statsOwed = state().statsOwed;
       if (firstTime && type.kind === "quantity" && days) {
         const owed = statsOwed?.[type.id];

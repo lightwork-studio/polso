@@ -112,7 +112,7 @@ export class SyncController {
         pairing = { server: link.server, token, id: this.deps.randomId() };
         await this.deps.savePairing(pairing);
       } catch (error) {
-        this.pairing = earlier;
+        this.restore(earlier);
         throw error;
       }
       // The earlier pairing's progress means nothing for this server.
@@ -169,7 +169,7 @@ export class SyncController {
           result = "erased";
         } catch (error) {
           if (!(error instanceof SyncError && error.kind === "unpaired")) {
-            this.pairing = pairing;
+            this.restore(pairing);
             throw error;
           }
           result = "server-forgot-phone";
@@ -186,8 +186,17 @@ export class SyncController {
   private async runSync(): Promise<void> {
     const pairing = this.pairing;
     if (!pairing) return;
+    // Stoppable from its first moment: unpairing while Health access is checked stops it too.
+    const running = new AbortController();
+    this.running = running;
+    const current = () => !running.signal.aborted && this.pairing === pairing;
     if (!(await this.deps.canRead())) {
-      this.set({ status: { name: "failed", message: NO_HEALTH_ACCESS } });
+      if (current()) this.set({ status: { name: "failed", message: NO_HEALTH_ACCESS } });
+      if (this.running === running) this.running = undefined;
+      return;
+    }
+    if (!current()) {
+      if (this.running === running) this.running = undefined;
       return;
     }
     const store: StateStore = {
@@ -196,11 +205,12 @@ export class SyncController {
     };
     const engine = new SyncEngine(
       this.deps.source,
-      this.deps.client(pairing.server, () => pairing.token),
+      // No token once the pairing is gone, so nothing more can go out under it.
+      this.deps.client(pairing.server, () =>
+        this.pairing === pairing ? pairing.token : undefined,
+      ),
       store,
     );
-    const running = new AbortController();
-    this.running = running;
     this.set({ status: { name: "syncing", sent: 0 } });
     try {
       const { failed } = await engine.run({
@@ -213,11 +223,12 @@ export class SyncController {
         status: { name: "idle" },
         ...(state.lastSyncAt !== undefined && { lastSyncAt: state.lastSyncAt }),
         ...(failed.length > 0 && {
-          skipped: `${failed.map((f) => f.label).join(", ")}: ${failed[0]?.message}`,
+          skipped: failed.map((f) => `${f.label} (${f.message})`).join("; "),
         }),
       };
       this.notify();
     } catch (error) {
+      // Stopped by unpairing or pairing elsewhere, which then sets what the screen shows.
       if (error instanceof SyncError && error.kind === "stopped") return;
       const message =
         error instanceof SyncError
@@ -229,6 +240,15 @@ export class SyncController {
     } finally {
       if (this.running === running) this.running = undefined;
     }
+  }
+
+  /** Brings back a pairing a failed pair or unpair had set aside, and syncs it again. */
+  private restore(pairing: Pairing | undefined): void {
+    this.pairing = pairing;
+    if (!pairing) return;
+    this.set({ server: pairing.server, status: { name: "idle" } });
+    // After the task that restored it, so the queue isn't blocked on itself.
+    queueMicrotask(() => void this.sync());
   }
 
   private enqueue(task: () => Promise<void>): Promise<void> {

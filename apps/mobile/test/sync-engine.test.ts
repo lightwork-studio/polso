@@ -297,6 +297,44 @@ describe("trouble", () => {
     await expect(engine().run()).rejects.toThrow("kept changing");
   });
 
+  it("saves no position for a type that answered nothing the first time", async () => {
+    health.add(SLEEP, [sample(1, SLEEP, "2026-11-20")]);
+    await engine().run();
+    // Steps had nothing: maybe no read access yet, so HealthKit's position isn't kept.
+    expect(store.state.anchors).toEqual({ [SLEEP.id]: "1" });
+    health.add(STEPS, [sample(2, STEPS, "2026-11-21")]);
+    await engine().run();
+    expect(server.ids.has(sample(2, STEPS, "x").id)).toBe(true);
+  });
+
+  it("sends a refused type on a later run, from where it was", async () => {
+    health.typeList = [STEPS];
+    health.add(STEPS, [sample(1, STEPS, "2026-11-20")]);
+    const upload = server.client.upload;
+    let refuse = true;
+    server.client.upload = async (changes, signal) => {
+      if (refuse && changes.samples) throw new SyncError("refused", "The server said: no.");
+      return upload(changes, signal);
+    };
+    expect((await engine().run()).failed).toHaveLength(1);
+    refuse = false;
+    expect((await engine().run()).failed).toEqual([]);
+    expect(server.ids.has(sample(1, STEPS, "x").id)).toBe(true);
+  });
+
+  it("skips a type HealthKit can't read, and sends the others", async () => {
+    health.add(STEPS, [sample(1, STEPS, "2026-11-20")]);
+    health.add(SLEEP, [sample(2, SLEEP, "2026-11-20")]);
+    const changes = health.changes.bind(health);
+    health.changes = async (type, anchor, limit) => {
+      if (type.id === STEPS.id) throw new Error("Authorization not determined");
+      return changes(type, anchor, limit);
+    };
+    const { failed } = await engine().run();
+    expect(failed.map((f) => f.label)).toEqual(["Steps"]);
+    expect(server.ids.has(sample(2, SLEEP, "x").id)).toBe(true);
+  });
+
   it("works out days for any year", () => {
     expect(dayRanges("0050-01-01", "0050-01-03")).toEqual([["0050-01-01", "0050-01-03"]]);
   });
