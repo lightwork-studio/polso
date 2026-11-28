@@ -1,3 +1,4 @@
+import type { HealthType } from "@polso/mcp/health/catalog";
 import { type SyncClient, SyncError } from "./client";
 import { type StateStore, SyncEngine, type SyncSource, type SyncState } from "./engine";
 import type { PairingLink } from "./link";
@@ -24,6 +25,18 @@ export interface SyncView {
   readonly skipped?: string;
 }
 
+/** HealthKit waking Polso when Health data changes, so it syncs while closed. */
+export interface SyncWake {
+  /** Asks HealthKit to wake Polso when these types change; kept across launches. */
+  watch(types: readonly HealthType[]): Promise<void>;
+  /** Stops all waking; nothing is watched on later launches. */
+  stopWatching(): Promise<void>;
+  /** Calls `onChange` when a watched type changes, including wakes before this was called. */
+  listen(types: readonly HealthType[], onChange: () => void): () => void;
+  /** Whether Health data can be read now; it can't while the phone is locked. */
+  readable(): Promise<boolean>;
+}
+
 export interface SyncDeps {
   loadPairing(): Promise<Pairing | null>;
   savePairing(pairing: Pairing): Promise<void>;
@@ -36,6 +49,7 @@ export interface SyncDeps {
   source: SyncSource;
   /** Whether the person has been asked for Health access; until then there's nothing to send. */
   canRead(): Promise<boolean>;
+  wake: SyncWake;
   randomId(): string;
   /** The name the server lists this phone under. */
   deviceName: string;
@@ -62,6 +76,7 @@ export class SyncController {
   private loading?: Promise<void>;
   private running?: AbortController;
   private queuedSync?: Promise<void>;
+  private stopListening?: () => void;
 
   constructor(private readonly deps: SyncDeps) {}
 
@@ -84,6 +99,7 @@ export class SyncController {
         status: { name: "idle" },
         ...(state.lastSyncAt !== undefined && { lastSyncAt: state.lastSyncAt }),
       });
+      void this.startWatching();
     })().catch((error: unknown) => {
       // A failed read (the Keychain before first unlock, say) is tried again next time.
       this.loading = undefined;
@@ -121,6 +137,7 @@ export class SyncController {
       this.view = { server: link.server, status: { name: "idle" } };
       this.notify();
     });
+    void this.startWatching();
     void this.sync();
   }
 
@@ -177,10 +194,29 @@ export class SyncController {
       }
       await this.deps.deletePairing();
       await this.deps.deleteState();
+      this.stopListening?.();
+      this.stopListening = undefined;
+      // Unpaired either way; a watch that outlives this only wakes Polso to find nothing to do.
+      await this.deps.wake.stopWatching().catch(() => undefined);
       this.view = { status: { name: "unpaired" } };
       this.notify();
     });
     return result;
+  }
+
+  /**
+   * Has HealthKit wake Polso when Health data changes, and syncs then. Without it (HealthKit
+   * refused, say) Polso still syncs whenever it opens.
+   */
+  private async startWatching(): Promise<void> {
+    this.stopListening?.();
+    try {
+      const types = await this.deps.source.types();
+      await this.deps.wake.watch(types);
+      this.stopListening = this.deps.wake.listen(types, () => void this.sync());
+    } catch {
+      this.stopListening = undefined;
+    }
   }
 
   private async runSync(): Promise<void> {
@@ -190,6 +226,12 @@ export class SyncController {
     const running = new AbortController();
     this.running = running;
     const current = () => !running.signal.aborted && this.pairing === pairing;
+    // A wake while the phone is locked can't read Health data; the next one, or opening Polso,
+    // will. Nothing to show for it.
+    if (!(await this.deps.wake.readable())) {
+      if (this.running === running) this.running = undefined;
+      return;
+    }
     if (!(await this.deps.canRead())) {
       if (current()) this.set({ status: { name: "failed", message: NO_HEALTH_ACCESS } });
       if (this.running === running) this.running = undefined;

@@ -10,6 +10,31 @@ import {
 import type { SyncSource, SyncState } from "../src/sync/engine";
 import { hostOf, parsePairingLink } from "../src/sync/link";
 
+/** A HealthKit wake that records what the controller asks of it. */
+function quietWake(readable = true) {
+  const wake = {
+    watched: [] as string[][],
+    stopped: 0,
+    listening: 0,
+    change: (): void => undefined,
+    readable: async () => readable,
+    watch: async (types: readonly { id: string }[]) => {
+      wake.watched.push(types.map((t) => t.id));
+    },
+    stopWatching: async () => {
+      wake.stopped++;
+    },
+    listen: (_types: readonly unknown[], onChange: () => void) => {
+      wake.listening++;
+      wake.change = onChange;
+      return () => {
+        wake.listening--;
+      };
+    },
+  };
+  return wake;
+}
+
 const CODE = "Ab3dEf6hIj9lMn2pQr5tUv8xYz1bCd4fGh7jKl0nPq_";
 
 describe("pairing links", () => {
@@ -176,6 +201,7 @@ describe("sync controller", () => {
       client,
       source,
       canRead: async () => server.canRead,
+      wake: quietWake(),
       randomId: () => "pairing-1",
       deviceName: "iPhone",
     };
@@ -502,6 +528,7 @@ describe("sync controller races", () => {
         dayOf: (d) => d.toISOString().slice(0, 10),
       },
       canRead: async () => true,
+      wake: quietWake(),
       randomId: () => "id",
       deviceName: "iPhone",
     };
@@ -579,5 +606,104 @@ describe("sync controller races", () => {
     await vi.waitFor(() =>
       expect(controller.getView()).toMatchObject({ server: A.server, status: { name: "idle" } }),
     );
+  });
+});
+
+describe("syncing in the background", () => {
+  const SLEEP = { id: "HKCategoryTypeIdentifierSleepAnalysis", kind: "category", label: "Sleep" };
+  function wakeSetup(readable = true) {
+    let pairing: Pairing | null = null;
+    const uploads: string[] = [];
+    const wake = quietWake(readable);
+    const deps: SyncDeps = {
+      loadPairing: async () => pairing,
+      savePairing: async (p) => {
+        pairing = p;
+      },
+      deletePairing: async () => {
+        pairing = null;
+      },
+      loadState: async () => ({ generation: "g1", anchors: {} }),
+      saveState: async () => undefined,
+      deleteState: async () => undefined,
+      client: (url) => ({
+        pair: async () => "t",
+        upload: async () => {
+          uploads.push(url);
+          return "g1";
+        },
+        reset: async () => "g1",
+      }),
+      source: {
+        types: async () => [SLEEP] as never,
+        changes: async () => ({ samples: [], workouts: [], deleted: [], anchor: "a" }),
+        dailyStats: async () => [],
+        characteristics: async () => ({}),
+        timeZone: () => "UTC",
+        dayOf: (d) => d.toISOString().slice(0, 10),
+      },
+      canRead: async () => true,
+      wake,
+      randomId: () => "id",
+      deviceName: "iPhone",
+    };
+    return { deps, wake, uploads };
+  }
+  const link = { server: "https://polso.example.com", code: CODE };
+
+  it("has HealthKit watch the synced types once paired, and syncs when they change", async () => {
+    const { deps, wake, uploads } = wakeSetup();
+    const controller = new SyncController(deps);
+    await controller.pair(link);
+    await controller.sync();
+    await vi.waitFor(() => expect(wake.listening).toBe(1));
+    expect(wake.watched).toEqual([[SLEEP.id]]);
+    const before = uploads.length;
+    wake.change();
+    // The change alone starts a sync.
+    await vi.waitFor(() => expect(uploads.length).toBeGreaterThan(before));
+  });
+
+  it("listens again when Polso starts already paired", async () => {
+    const { deps, wake } = wakeSetup();
+    await new SyncController(deps).pair(link);
+    const started = new SyncController(deps);
+    await started.load();
+    await vi.waitFor(() => expect(wake.listening).toBe(2));
+    expect(wake.watched).toHaveLength(2);
+  });
+
+  it("stops watching and listening when unpaired", async () => {
+    const { deps, wake, uploads } = wakeSetup();
+    const controller = new SyncController(deps);
+    await controller.pair(link);
+    await vi.waitFor(() => expect(wake.listening).toBe(1));
+    await controller.unpair(false);
+    expect(wake.stopped).toBe(1);
+    expect(wake.listening).toBe(0);
+    const before = uploads.length;
+    wake.change();
+    await controller.sync();
+    expect(uploads.length).toBe(before);
+  });
+
+  it("does nothing on a wake while the phone is locked, and shows nothing for it", async () => {
+    const { deps, uploads } = wakeSetup(false);
+    const controller = new SyncController(deps);
+    await controller.pair(link);
+    await controller.sync();
+    expect(uploads).toEqual([]);
+    expect(controller.getView().status).toEqual({ name: "idle" });
+  });
+
+  it("still pairs and syncs when HealthKit won't watch", async () => {
+    const { deps, uploads } = wakeSetup();
+    const controller = new SyncController({
+      ...deps,
+      wake: { ...deps.wake, watch: async () => Promise.reject(new Error("no entitlement")) },
+    });
+    await controller.pair(link);
+    await controller.sync();
+    expect(uploads.length).toBeGreaterThan(0);
   });
 });

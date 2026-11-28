@@ -5,6 +5,8 @@ import {
   BloodType,
   type CategoryTypeIdentifier,
   type CorrelationTypeIdentifier,
+  clearBackgroundTypes,
+  configureBackgroundTypes,
   FitzpatrickSkinType,
   getBiologicalSexAsync,
   getBloodTypeAsync,
@@ -15,6 +17,7 @@ import {
   getRequestStatusForAuthorization,
   getWheelchairUseAsync,
   isHealthDataAvailable,
+  isProtectedDataAvailableAsync,
   type ObjectTypeIdentifier,
   type QuantityTypeIdentifier,
   queryCategorySamples,
@@ -29,6 +32,9 @@ import {
   queryWorkoutSamples,
   queryWorkoutSamplesWithAnchor,
   requestAuthorization,
+  type SampleTypeIdentifier,
+  subscribeToChanges,
+  UpdateFrequency,
   WheelchairUse,
   WorkoutActivityType,
 } from "@kingstinct/react-native-healthkit";
@@ -47,6 +53,7 @@ import {
   type SampleRecord,
   type Statistic,
 } from "@polso/mcp/health/queries";
+import type { SyncWake } from "../sync/controller";
 import type { SyncSource } from "../sync/engine";
 import { availableTypes, type HealthSource, type Preview } from "./reader";
 
@@ -408,4 +415,32 @@ export const healthKitSync: SyncSource = {
 
   timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
   dayOf: formatDay,
+};
+
+// --- Waking Polso to sync ---
+
+/**
+ * HealthKit wakes Polso when a watched type gets new data, at most about hourly, and the library
+ * keeps the watch across launches. Only sync uses this, and only while paired.
+ */
+export const healthKitWake: SyncWake = {
+  async watch(types) {
+    await configureBackgroundTypes(
+      types.map((t) => t.id),
+      UpdateFrequency.hourly,
+    );
+  },
+  async stopWatching() {
+    await clearBackgroundTypes();
+  },
+  listen(types, onChange) {
+    const subscriptions = types.map((t) =>
+      subscribeToChanges(t.id as SampleTypeIdentifier, () => onChange()),
+    );
+    return () => {
+      for (const subscription of subscriptions) subscription.remove();
+    };
+  },
+  // Health data can't be read while the phone is locked.
+  readable: () => isProtectedDataAvailableAsync(),
 };

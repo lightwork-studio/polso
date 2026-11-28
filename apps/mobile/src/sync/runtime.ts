@@ -2,7 +2,7 @@ import { HEALTH_TYPES } from "@polso/mcp/health/catalog";
 import { randomUUID } from "expo-crypto";
 import { File, Paths } from "expo-file-system";
 import * as SecureStore from "expo-secure-store";
-import { healthKit, healthKitSync } from "../health/healthkit";
+import { healthKit, healthKitSync, healthKitWake } from "../health/healthkit";
 import { needsReadAccess } from "../health/reader";
 import { httpClient } from "./client";
 import { type Pairing, SyncController } from "./controller";
@@ -91,6 +91,7 @@ export const syncController = new SyncController({
 
   client: (server, token) => httpClient(server, token),
   canRead: async () => !(await needsReadAccess(healthKit, HEALTH_TYPES)),
+  wake: healthKitWake,
   source: healthKitSync,
   randomId: randomUUID,
   deviceName: "iPhone",

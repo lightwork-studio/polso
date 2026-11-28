@@ -96,9 +96,13 @@ a copy of your Health data so agents can read it around the clock. The
   phone's own MCP endpoint reports them, plus HealthKit's daily statistics, your profile values
   and your time zone. Deletions in Health are passed on. The first sync sends your whole
   history, in batches of 1,000 records.
-- **When:** whenever Polso opens or comes to the front. A sync that stops partway (no network,
-  Polso closed) resumes where it stopped: each type's position moves on only after the server
-  accepted a batch.
+- **When:** whenever Polso opens or comes to the front, and in the background while it's paired:
+  HealthKit wakes Polso when a synced type gets new data, at most about hourly, and Polso sends
+  what changed in the half minute iOS gives it. iOS decides when to wake it, and doesn't while
+  the phone is locked, since Health data can't be read then; a wake that finds it locked does
+  nothing. A sync that stops partway (no network, iOS ends the wake) resumes where it stopped:
+  each type's position moves on only after the server accepted a batch. Unpairing stops the
+  waking.
 - **Kept on the phone:** the server's address and this phone's token in the Keychain, readable
   after the phone's first unlock and never restored to another device. Each type's position is
   kept in a file in Polso's documents.

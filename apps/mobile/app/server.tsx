@@ -129,8 +129,8 @@ export default function Server() {
         <Text style={[styles.note, warning]}>Not sent: {view.skipped}</Text>
       ) : null}
       <Text style={[styles.note, muted]}>
-        Polso sends what changed whenever it opens. While it's closed, the server keeps answering
-        agents with what it has.
+        Polso sends what changed whenever it opens, and in the background when iOS wakes it for new
+        Health data, about hourly. The server answers agents with what it has.
       </Text>
       {problem ? <Text style={[styles.note, warning]}>{problem}</Text> : null}
       <View style={styles.buttons}>
