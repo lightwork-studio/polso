@@ -17,6 +17,7 @@ function statusText(view: SyncView): string {
         ? `Sending… ${view.status.sent.toLocaleString()} records so far.`
         : "Sending…";
     case "failed":
+    case "paused":
       return view.status.message;
     case "idle":
       return view.lastSyncAt
@@ -122,21 +123,26 @@ export default function Server() {
       contentContainerStyle={styles.content}
     >
       <Text style={[styles.title, text]}>{hostOf(view.server)}</Text>
-      <Text style={[styles.body, view.status.name === "failed" ? warning : text]}>
+      <Text
+        style={[
+          styles.body,
+          view.status.name === "failed" || view.status.name === "paused" ? warning : text,
+        ]}
+      >
         {statusText(view)}
       </Text>
       {view.skipped && view.status.name === "idle" ? (
         <Text style={[styles.note, warning]}>Not sent: {view.skipped}</Text>
       ) : null}
       <Text style={[styles.note, muted]}>
-        Polso sends what changed whenever it opens. While it's closed, the server keeps answering
-        agents with what it has.
+        Polso sends what changed whenever it opens, and in the background when iOS wakes it for new
+        Health data, each type at most about hourly. The server answers agents with what it has.
       </Text>
       {problem ? <Text style={[styles.note, warning]}>{problem}</Text> : null}
       <View style={styles.buttons}>
         <Button
           label="Sync now"
-          onPress={() => void syncController.sync()}
+          onPress={() => void syncController.syncNow()}
           colors={colors}
           disabled={syncing}
         />

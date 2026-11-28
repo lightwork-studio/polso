@@ -26,7 +26,7 @@
         {
           "NSHealthShareUsageDescription": "Polso reads the Health data you choose so your AI agents can answer questions about it.",
           "NSHealthUpdateUsageDescription": false,
-          "background": false
+          "background": true
         }
       ]
     ],

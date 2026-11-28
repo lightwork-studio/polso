@@ -36,7 +36,8 @@ Polso asks to read every type in [`packages/mcp/src/health/catalog.ts`](../../pa
 iOS version has, and never asks to write. Blood pressure and food are read through their
 component types (systolic and diastolic pressure, nutrients) rather than named in the request.
 Medications, vision prescriptions and clinical records need their own authorization and aren't
-requested yet. Background delivery is off until Polso syncs.
+requested yet. Background delivery is on only while Polso is paired with a server (see Your
+server).
 
 HealthKit doesn't tell apps which types a person declined, so the app can't tell "no access"
 from "nothing recorded" and shows both as No data.
@@ -96,14 +97,22 @@ a copy of your Health data so agents can read it around the clock. The
   phone's own MCP endpoint reports them, plus HealthKit's daily statistics, your profile values
   and your time zone. Deletions in Health are passed on. The first sync sends your whole
   history, in batches of 1,000 records.
-- **When:** whenever Polso opens or comes to the front. A sync that stops partway (no network,
-  Polso closed) resumes where it stopped: each type's position moves on only after the server
-  accepted a batch.
+- **When:** whenever Polso opens or comes to the front, and in the background while it's paired:
+  HealthKit wakes Polso when a synced type gets new data, each type at most about hourly (with
+  many types changing, wakes come more often), and Polso sends what changed in the roughly 25
+  seconds iOS gives it. iOS decides when. It may wake Polso while the phone is locked; Health data can't
+  be read then, so that wake does nothing, and the Health list waits until you open Polso. A sync
+  that stops partway (no network, iOS ends the wake) resumes where it stopped: each type's
+  position moves on only after the server accepted a batch. Unpairing switches the waking off,
+  and so does starting Polso unpaired, in case an unpair was cut short.
 - **Kept on the phone:** the server's address and this phone's token in the Keychain, readable
   after the phone's first unlock and never restored to another device. Each type's position is
-  kept in a file in Polso's documents.
+  kept in a file in Polso's documents, and the list of types HealthKit watches in Polso's
+  settings (restored with a backup; a Polso that starts unpaired clears it).
 - **Send everything again** erases the server's copy and sends the whole history. **Unpair**
-  forgets the server; **Erase its copy and unpair** asks the server to delete its copy first
-  and keeps the pairing if it can't. A phone that loses its positions, after a reinstall say,
+  forgets the server; **Erase its copy and unpair** asks the server to delete its copy first.
+  If it can't, Polso keeps the pairing but pauses sending, also across launches, so it doesn't
+  send everything to a server you asked to erase; try again, unpair without erasing, or tap
+  **Sync now** to send again. A phone that loses its positions, after a reinstall say,
   erases the server's copy and sends everything again, since HealthKit can't tell it what was
   deleted meanwhile.

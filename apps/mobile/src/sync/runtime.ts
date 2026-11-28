@@ -2,7 +2,7 @@ import { HEALTH_TYPES } from "@polso/mcp/health/catalog";
 import { randomUUID } from "expo-crypto";
 import { File, Paths } from "expo-file-system";
 import * as SecureStore from "expo-secure-store";
-import { healthKit, healthKitSync } from "../health/healthkit";
+import { healthKit, healthKitSync, healthKitWake } from "../health/healthkit";
 import { needsReadAccess } from "../health/reader";
 import { httpClient } from "./client";
 import { type Pairing, SyncController } from "./controller";
@@ -27,6 +27,8 @@ function isPairing(value: unknown): value is Pairing {
  * Polso stops sending for good.
  */
 const markerFile = () => new File(Paths.document, "sync-pairing");
+/** Present while sending is paused after a failed erase. */
+const pausedFile = () => new File(Paths.document, "sync-paused");
 
 async function readState(file: File, pairingId: string): Promise<SyncState | undefined> {
   if (!file.exists) return undefined;
@@ -91,6 +93,13 @@ export const syncController = new SyncController({
 
   client: (server, token) => httpClient(server, token),
   canRead: async () => !(await needsReadAccess(healthKit, HEALTH_TYPES)),
+  wake: healthKitWake,
+  isPaused: async () => pausedFile().exists,
+  async setPaused(paused) {
+    const file = pausedFile();
+    if (paused && !file.exists) file.create();
+    if (!paused && file.exists) file.delete();
+  },
   source: healthKitSync,
   randomId: randomUUID,
   deviceName: "iPhone",

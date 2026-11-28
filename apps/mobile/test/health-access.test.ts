@@ -1,5 +1,5 @@
-// Polso reads Health data and never writes it, and it doesn't wake in the background until it
-// syncs. These tests guard those promises in the native config and in the source.
+// Polso reads Health data and never writes it, and it wakes in the background only to sync with
+// the person's server. These tests guard those promises in the native config and in the source.
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -34,8 +34,11 @@ describe.each(["development", "preview", "production"])(
   (variant) => {
     const ios = introspect(variant);
 
-    it("has HealthKit with no background delivery or clinical records", () => {
-      expect(ios.entitlements).toEqual({ "com.apple.developer.healthkit": true });
+    it("has HealthKit and its background delivery, and no clinical records", () => {
+      expect(ios.entitlements).toEqual({
+        "com.apple.developer.healthkit": true,
+        "com.apple.developer.healthkit.background-delivery": true,
+      });
     });
 
     it("explains reading and has no write permission text", () => {
@@ -71,13 +74,49 @@ describe("app source", () => {
     expect(importers).toEqual(["src/health/healthkit.ts"]);
   });
 
-  it("uses no HealthKit call that writes, deletes or enables background delivery", () => {
+  it("uses no HealthKit call that writes or deletes", () => {
     const adapter = readFileSync(join(appDir, "src/health/healthkit.ts"), "utf8");
     // "deleted" and "deletedSamples" are what anchored queries report as deleted: read, not a
     // deletion.
-    expect(adapter).not.toMatch(
-      /\b(save\w*|delete(?!d(Samples)?\b)\w*|\w*BackgroundDelivery|\w*BackgroundTypes)\b/,
-    );
+    expect(adapter).not.toMatch(/\b(save\w*|delete(?!d(Samples)?\b)\w*)\b/);
     expect(adapter).not.toMatch(/\btoShare\b/);
+  });
+
+  it("wakes in the background only through the library's managed watch, for sync", () => {
+    const adapter = readFileSync(join(appDir, "src/health/healthkit.ts"), "utf8");
+    // Not the unmanaged per-type calls, whose observers wouldn't survive a relaunch.
+    expect(adapter).not.toMatch(/\b(enable|disable)BackgroundDelivery\b/);
+    // The background calls appear only in the import and inside healthKitWake.
+    const wake = adapter.indexOf("export const healthKitWake");
+    expect(wake).toBeGreaterThan(0);
+    const imports = adapter.slice(
+      0,
+      adapter.indexOf('} from "@kingstinct/react-native-healthkit";'),
+    );
+    const outside = adapter.slice(imports.length, wake);
+    for (const call of [
+      "configureBackgroundTypes",
+      "clearBackgroundTypes",
+      "disableAllBackgroundDelivery",
+      "subscribeToChanges",
+    ]) {
+      expect(imports).toContain(call);
+      expect(outside).not.toContain(call);
+      // Not renamed on import, and used once, inside healthKitWake (wherever code is added).
+      expect(imports).not.toMatch(new RegExp(`\b${call}s+as\b`));
+      const uses = adapter.slice(imports.length).split(call).length - 1;
+      expect(uses).toBe(1);
+      expect(adapter.indexOf(call, imports.length)).toBeGreaterThan(wake);
+    }
+    // Stopping clears the library's watch and switches HealthKit's own delivery off.
+    const stop = adapter.slice(adapter.indexOf("async stopWatching()", wake));
+    expect(stop.slice(0, stop.indexOf("},"))).toMatch(
+      /await clearBackgroundTypes\(\);\s*await disableAllBackgroundDelivery\(\);/,
+    );
+    const watchers = files
+      .filter((file) => /\bhealthKitWake\b/.test(readFileSync(file, "utf8")))
+      .map((file) => relative(appDir, file).replaceAll("\\", "/"))
+      .sort();
+    expect(watchers).toEqual(["src/health/healthkit.ts", "src/sync/runtime.ts"]);
   });
 });

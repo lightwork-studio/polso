@@ -95,3 +95,18 @@ export const queryCategorySamplesWithAnchor = vi.fn(
 export const queryWorkoutSamplesWithAnchor = vi.fn(
   async (_options: unknown): Promise<unknown> => ({ ...noChanges, workouts: [] }),
 );
+export enum UpdateFrequency {
+  immediate = 1,
+  hourly = 2,
+  daily = 3,
+  weekly = 4,
+}
+export const configureBackgroundTypes = vi.fn(
+  async (_ids: readonly string[], _frequency: UpdateFrequency) => true,
+);
+export const clearBackgroundTypes = vi.fn(async () => true);
+export const subscribeToChanges = vi.fn((_id: string, _callback: () => void) => ({
+  remove: vi.fn(),
+}));
+export const isProtectedDataAvailableAsync = vi.fn(async () => true);
+export const disableAllBackgroundDelivery = vi.fn(async () => true);
