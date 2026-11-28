@@ -85,7 +85,29 @@ describe("app source", () => {
   it("wakes in the background only through the library's managed watch, for sync", () => {
     const adapter = readFileSync(join(appDir, "src/health/healthkit.ts"), "utf8");
     // Not the unmanaged per-type calls, whose observers wouldn't survive a relaunch.
-    expect(adapter).not.toMatch(/\b\w*BackgroundDelivery\b/);
+    expect(adapter).not.toMatch(/\b(enable|disable)BackgroundDelivery\b/);
+    // The background calls appear only in the import and inside healthKitWake.
+    const wake = adapter.indexOf("export const healthKitWake");
+    expect(wake).toBeGreaterThan(0);
+    const imports = adapter.slice(
+      0,
+      adapter.indexOf('} from "@kingstinct/react-native-healthkit";'),
+    );
+    const outside = adapter.slice(imports.length, wake);
+    for (const call of [
+      "configureBackgroundTypes",
+      "clearBackgroundTypes",
+      "disableAllBackgroundDelivery",
+      "subscribeToChanges",
+    ]) {
+      expect(imports).toContain(call);
+      expect(outside).not.toContain(call);
+    }
+    // Stopping clears the library's watch and switches HealthKit's own delivery off.
+    const stop = adapter.slice(adapter.indexOf("async stopWatching()", wake));
+    expect(stop.slice(0, stop.indexOf("},"))).toMatch(
+      /await clearBackgroundTypes\(\);\s*await disableAllBackgroundDelivery\(\);/,
+    );
     const watchers = files
       .filter((file) => /\bhealthKitWake\b/.test(readFileSync(file, "utf8")))
       .map((file) => relative(appDir, file).replaceAll("\\", "/"))

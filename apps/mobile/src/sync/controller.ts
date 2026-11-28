@@ -77,6 +77,8 @@ export class SyncController {
   private running?: AbortController;
   private queuedSync?: Promise<void>;
   private stopListening?: () => void;
+  /** Counts watch starts and stops, so a start that an unpair overtook undoes itself. */
+  private watchTurn = 0;
 
   constructor(private readonly deps: SyncDeps) {}
 
@@ -91,7 +93,12 @@ export class SyncController {
   load(): Promise<void> {
     this.loading ??= (async () => {
       const pairing = await this.deps.loadPairing();
-      if (!pairing) return;
+      if (!pairing) {
+        // A watch an interrupted unpair (or a restored backup) left behind wakes Polso for
+        // nothing; clearing it is cheap and harmless when there is none.
+        void this.deps.wake.stopWatching().catch(() => undefined);
+        return;
+      }
       this.pairing = pairing;
       const state = await this.deps.loadState(pairing.id);
       this.set({
@@ -178,6 +185,7 @@ export class SyncController {
     // Stops the run going now, and keeps queued runs from starting.
     this.pairing = undefined;
     this.running?.abort();
+    this.watchTurn++;
     let result: Unpaired = "kept";
     await this.enqueue(async () => {
       if (erase) {
@@ -192,12 +200,13 @@ export class SyncController {
           result = "server-forgot-phone";
         }
       }
-      await this.deps.deletePairing();
-      await this.deps.deleteState();
+      // The watch goes before the pairing: killed in between, Polso still has the pairing and
+      // watches again at launch; the other way round would leave a watch nobody clears.
       this.stopListening?.();
       this.stopListening = undefined;
-      // Unpaired either way; a watch that outlives this only wakes Polso to find nothing to do.
       await this.deps.wake.stopWatching().catch(() => undefined);
+      await this.deps.deletePairing();
+      await this.deps.deleteState();
       this.view = { status: { name: "unpaired" } };
       this.notify();
     });
@@ -209,13 +218,20 @@ export class SyncController {
    * refused, say) Polso still syncs whenever it opens.
    */
   private async startWatching(): Promise<void> {
+    const turn = ++this.watchTurn;
     this.stopListening?.();
+    this.stopListening = undefined;
     try {
       const types = await this.deps.source.types();
       await this.deps.wake.watch(types);
+      if (turn !== this.watchTurn) {
+        // Unpaired (or started again) while HealthKit took the watch: undo it if unpaired.
+        if (!this.pairing) await this.deps.wake.stopWatching().catch(() => undefined);
+        return;
+      }
       this.stopListening = this.deps.wake.listen(types, () => void this.sync());
     } catch {
-      this.stopListening = undefined;
+      // Polso still syncs whenever it opens.
     }
   }
 
@@ -260,13 +276,16 @@ export class SyncController {
         onProgress: ({ sent }) => this.set({ status: { name: "syncing", sent } }),
       });
       const state = await store.load();
+      // Types that failed because the phone locked during the run go next time; nothing to show.
+      const lockedMidway = failed.length > 0 && !(await this.deps.wake.readable());
       this.view = {
         server: pairing.server,
         status: { name: "idle" },
         ...(state.lastSyncAt !== undefined && { lastSyncAt: state.lastSyncAt }),
-        ...(failed.length > 0 && {
-          skipped: failed.map((f) => `${f.label} (${f.message})`).join("; "),
-        }),
+        ...(failed.length > 0 &&
+          !lockedMidway && {
+            skipped: failed.map((f) => `${f.label} (${f.message})`).join("; "),
+          }),
       };
       this.notify();
     } catch (error) {
@@ -289,6 +308,7 @@ export class SyncController {
     this.pairing = pairing;
     if (!pairing) return;
     this.set({ server: pairing.server, status: { name: "idle" } });
+    void this.startWatching();
     // After the task that restored it, so the queue isn't blocked on itself.
     queueMicrotask(() => void this.sync());
   }

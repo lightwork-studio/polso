@@ -130,7 +130,7 @@ export default function Server() {
       ) : null}
       <Text style={[styles.note, muted]}>
         Polso sends what changed whenever it opens, and in the background when iOS wakes it for new
-        Health data, about hourly. The server answers agents with what it has.
+        Health data, each type at most about hourly. The server answers agents with what it has.
       </Text>
       {problem ? <Text style={[styles.note, warning]}>{problem}</Text> : null}
       <View style={styles.buttons}>

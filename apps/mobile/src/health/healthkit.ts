@@ -7,6 +7,7 @@ import {
   type CorrelationTypeIdentifier,
   clearBackgroundTypes,
   configureBackgroundTypes,
+  disableAllBackgroundDelivery,
   FitzpatrickSkinType,
   getBiologicalSexAsync,
   getBloodTypeAsync,
@@ -430,8 +431,11 @@ export const healthKitWake: SyncWake = {
       UpdateFrequency.hourly,
     );
   },
+  // Clearing the watch stops the library's observers; HealthKit's own delivery is switched off
+  // too, so it stops launching Polso rather than retrying until it gives up.
   async stopWatching() {
     await clearBackgroundTypes();
+    await disableAllBackgroundDelivery();
   },
   listen(types, onChange) {
     const subscriptions = types.map((t) =>

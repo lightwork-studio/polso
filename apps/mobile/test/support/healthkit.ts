@@ -109,3 +109,4 @@ export const subscribeToChanges = vi.fn((_id: string, _callback: () => void) => 
   remove: vi.fn(),
 }));
 export const isProtectedDataAvailableAsync = vi.fn(async () => true);
+export const disableAllBackgroundDelivery = vi.fn(async () => true);

@@ -678,8 +678,9 @@ describe("syncing in the background", () => {
     const controller = new SyncController(deps);
     await controller.pair(link);
     await vi.waitFor(() => expect(wake.listening).toBe(1));
+    const stopsBefore = wake.stopped;
     await controller.unpair(false);
-    expect(wake.stopped).toBe(1);
+    expect(wake.stopped).toBe(stopsBefore + 1);
     expect(wake.listening).toBe(0);
     const before = uploads.length;
     wake.change();
@@ -705,5 +706,101 @@ describe("syncing in the background", () => {
     await controller.pair(link);
     await controller.sync();
     expect(uploads.length).toBeGreaterThan(0);
+  });
+
+  it("clears a watch that an interrupted unpair left, when Polso starts unpaired", async () => {
+    const { deps, wake } = wakeSetup();
+    await new SyncController(deps).load();
+    await vi.waitFor(() => expect(wake.stopped).toBe(1));
+  });
+
+  it("stops watching before it forgets the pairing", async () => {
+    const { deps, wake } = wakeSetup();
+    const order: string[] = [];
+    const controller = new SyncController({
+      ...deps,
+      deletePairing: async () => {
+        order.push("forget pairing");
+        await deps.deletePairing();
+      },
+      wake: {
+        ...deps.wake,
+        stopWatching: async () => {
+          order.push("stop watching");
+        },
+      },
+    });
+    await controller.pair(link);
+    await vi.waitFor(() => expect(wake.listening).toBe(1));
+    order.length = 0;
+    await controller.unpair(false);
+    expect(order).toEqual(["stop watching", "forget pairing"]);
+  });
+
+  it("undoes a watch that finished after an unpair overtook it", async () => {
+    const { deps } = wakeSetup();
+    await new SyncController(deps).pair(link);
+    let finish: () => void = () => undefined;
+    const log: string[] = [];
+    const controller = new SyncController({
+      ...deps,
+      wake: {
+        ...deps.wake,
+        watch: () =>
+          new Promise<void>((resolve) => {
+            log.push("watch");
+            finish = resolve;
+          }),
+        stopWatching: async () => {
+          log.push("stop");
+        },
+        listen: (types, onChange) => {
+          log.push("listen");
+          return deps.wake.listen(types, onChange);
+        },
+      },
+    });
+    // A fresh launch: unpairing loads the pairing, which starts watching, then unpairs.
+    const unpairing = controller.unpair(false);
+    await vi.waitFor(() => expect(log).toContain("watch"));
+    await unpairing;
+    finish();
+    await vi.waitFor(() => expect(log.at(-1)).toBe("stop"));
+    expect(log).not.toContain("listen");
+  });
+
+  it("watches again when a failed erase keeps the pairing", async () => {
+    const { deps, wake } = wakeSetup();
+    const controller = new SyncController({
+      ...deps,
+      client: (url, token) => ({
+        ...deps.client(url, token),
+        reset: async () => Promise.reject(new SyncError("unavailable", "offline")),
+      }),
+    });
+    await controller.pair(link);
+    await vi.waitFor(() => expect(wake.watched).toHaveLength(1));
+    await expect(controller.unpair(true)).rejects.toThrow("offline");
+    await vi.waitFor(() => expect(wake.watched).toHaveLength(2));
+    await vi.waitFor(() => expect(wake.listening).toBe(1));
+  });
+
+  it("shows no skipped types when the phone locked during the run", async () => {
+    const { deps } = wakeSetup();
+    let unlocked = true;
+    const controller = new SyncController({
+      ...deps,
+      wake: { ...deps.wake, readable: async () => unlocked },
+      source: {
+        ...deps.source,
+        changes: async () => {
+          unlocked = false; // Locked while reading.
+          throw new Error("Protected health data is inaccessible");
+        },
+      },
+    });
+    await controller.pair(link);
+    await controller.sync();
+    expect(controller.getView().skipped).toBeUndefined();
   });
 });

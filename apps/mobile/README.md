@@ -36,7 +36,8 @@ Polso asks to read every type in [`packages/mcp/src/health/catalog.ts`](../../pa
 iOS version has, and never asks to write. Blood pressure and food are read through their
 component types (systolic and diastolic pressure, nutrients) rather than named in the request.
 Medications, vision prescriptions and clinical records need their own authorization and aren't
-requested yet. Background delivery is off until Polso syncs.
+requested yet. Background delivery is on only while Polso is paired with a server (see Your
+server).
 
 HealthKit doesn't tell apps which types a person declined, so the app can't tell "no access"
 from "nothing recorded" and shows both as No data.
@@ -97,12 +98,13 @@ a copy of your Health data so agents can read it around the clock. The
   and your time zone. Deletions in Health are passed on. The first sync sends your whole
   history, in batches of 1,000 records.
 - **When:** whenever Polso opens or comes to the front, and in the background while it's paired:
-  HealthKit wakes Polso when a synced type gets new data, at most about hourly, and Polso sends
-  what changed in the half minute iOS gives it. iOS decides when to wake it, and doesn't while
-  the phone is locked, since Health data can't be read then; a wake that finds it locked does
-  nothing. A sync that stops partway (no network, iOS ends the wake) resumes where it stopped:
-  each type's position moves on only after the server accepted a batch. Unpairing stops the
-  waking.
+  HealthKit wakes Polso when a synced type gets new data, each type at most about hourly (with
+  many types changing, wakes come more often), and Polso sends what changed in the half minute
+  iOS gives it. iOS decides when. It may wake Polso while the phone is locked; Health data can't
+  be read then, so that wake does nothing, and the Health list waits until you open Polso. A sync
+  that stops partway (no network, iOS ends the wake) resumes where it stopped: each type's
+  position moves on only after the server accepted a batch. Unpairing switches the waking off,
+  and so does starting Polso unpaired, in case an unpair was cut short.
 - **Kept on the phone:** the server's address and this phone's token in the Keychain, readable
   after the phone's first unlock and never restored to another device. Each type's position is
   kept in a file in Polso's documents.

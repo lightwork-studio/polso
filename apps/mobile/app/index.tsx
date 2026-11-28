@@ -1,7 +1,7 @@
 import { GROUP_ORDER, groupOf, HEALTH_TYPES, type HealthType } from "@polso/mcp/health/catalog";
 import { formatDay } from "@polso/mcp/health/format";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, SectionList, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, AppState, SectionList, StyleSheet, Text, View } from "react-native";
 import { healthKit } from "../src/health/healthkit";
 import {
   needsReadAccess,
@@ -10,6 +10,7 @@ import {
   requestReadAccess,
 } from "../src/health/reader";
 import { previewLabel, summarize } from "../src/health/summary";
+import { whenActive } from "../src/ui/active";
 import { Button, type Colors, useColors } from "../src/ui/theme";
 
 type Phase =
@@ -46,13 +47,21 @@ export default function Home() {
     }
   }, []);
 
-  useEffect(() => {
-    void run(async () => {
-      if (!healthKit.isHealthDataAvailable()) return setPhase({ name: "unsupported" });
-      if (await needsReadAccess(healthKit, HEALTH_TYPES)) return setPhase({ name: "needsAccess" });
-      await read();
-    });
-  }, [read, run]);
+  // Read once Polso is in front: a background launch for sync mustn't read (and fail to read,
+  // while locked) the list the person later sees.
+  useEffect(
+    () =>
+      whenActive(AppState, () => {
+        void run(async () => {
+          if (!healthKit.isHealthDataAvailable()) return setPhase({ name: "unsupported" });
+          if (await needsReadAccess(healthKit, HEALTH_TYPES)) {
+            return setPhase({ name: "needsAccess" });
+          }
+          await read();
+        });
+      }),
+    [read, run],
+  );
 
   const allow = () =>
     run(async () => {
