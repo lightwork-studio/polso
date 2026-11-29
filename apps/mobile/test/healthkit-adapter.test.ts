@@ -1,7 +1,7 @@
 import * as HK from "@kingstinct/react-native-healthkit";
 import { HEALTH_TYPES, type HealthType } from "@polso/mcp/health/catalog";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { healthKit, healthQueries } from "../src/health/healthkit";
+import { healthKit, healthKitSync, healthQueries } from "../src/health/healthkit";
 
 // The alias in vitest.config.mts swaps the library for test/support/healthkit.ts.
 const fake = HK as unknown as typeof import("./support/healthkit");
@@ -259,5 +259,19 @@ describe("reads for MCP tools", () => {
       "HKCategoryTypeIdentifierSleepAnalysis",
       { filter, limit: 20_000, ascending: true },
     );
+  });
+});
+
+describe("sync reads", () => {
+  it("finds the local day of a type's earliest record, oldest first", async () => {
+    fake.queryQuantitySamples.mockResolvedValueOnce([{ startDate: new Date(2019, 2, 1, 0, 30) }]);
+    const steps = byId("HKQuantityTypeIdentifierStepCount");
+    expect(await healthKitSync.firstDay(steps)).toBe("2019-03-01");
+    expect(fake.queryQuantitySamples).toHaveBeenCalledWith("HKQuantityTypeIdentifierStepCount", {
+      limit: 1,
+      ascending: true,
+    });
+    fake.queryQuantitySamples.mockResolvedValueOnce([]);
+    expect(await healthKitSync.firstDay(steps)).toBeUndefined();
   });
 });

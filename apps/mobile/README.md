@@ -96,7 +96,8 @@ a copy of your Health data so agents can read it around the clock. The
 - **What's sent:** every quantity and category record and every workout Polso can read, as the
   phone's own MCP endpoint reports them, plus HealthKit's daily statistics, your profile values
   and your time zone. Deletions in Health are passed on. The first sync sends your whole
-  history, in batches of 1,000 records.
+  history, in batches of 1,000 records. Days are your time zone's: after it changes, Polso sends
+  every type's daily statistics again, in the new zone's days.
 - **When:** whenever Polso opens or comes to the front, and in the background while it's paired:
   HealthKit wakes Polso when a synced type gets new data, each type at most about hourly (with
   many types changing, wakes come more often), and Polso sends what changed in the roughly 25

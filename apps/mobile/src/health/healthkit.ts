@@ -401,6 +401,14 @@ export const healthKitSync: SyncSource = {
     });
   },
 
+  async firstDay(type) {
+    const [first] = await queryQuantitySamples(type.id as QuantityTypeIdentifier, {
+      limit: 1,
+      ascending: true,
+    });
+    return first ? formatDay(first.startDate) : undefined;
+  },
+
   async characteristics() {
     const values: Record<string, string | null> = {};
     for (const type of HEALTH_TYPES.filter((t) => t.kind === "characteristic")) {
