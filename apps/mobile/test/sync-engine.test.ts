@@ -72,10 +72,20 @@ class FakeHealth implements SyncSource {
     this.statsCalls.push([type.id, statistic, from, to]);
     return [{ day: to, value: 1 }];
   }
+  firstDayFails = false;
+  async firstDay(type: HealthType) {
+    if (this.firstDayFails) throw new Error("locked");
+    const days = (this.log.get(type.id) ?? [])
+      .flatMap((e) => e.samples)
+      .map((s) => s.start.slice(0, 10))
+      .sort();
+    return days[0];
+  }
   async characteristics() {
     return { HKCharacteristicTypeIdentifierBloodType: "A+" };
   }
-  timeZone = () => "Europe/Berlin";
+  zone = "Europe/Berlin";
+  timeZone = () => this.zone;
   dayOf = (date: Date) => date.toISOString().slice(0, 10);
 }
 
@@ -152,7 +162,7 @@ describe("sync engine", () => {
     health.add(STEPS, [sample(1, STEPS, "2026-11-25"), sample(2, STEPS, "2019-03-01")]);
     await engine().run();
     expect(health.statsCalls).toEqual(
-      dayRanges("2019-03-01", "2026-11-27").map(([from, to]) => [STEPS.id, "sum", from, to]),
+      dayRanges("2019-03-01", "2026-11-29").map(([from, to]) => [STEPS.id, "sum", from, to]),
     );
     const stats = server.uploads.flatMap((u) => u.dailyStats ?? []);
     expect(stats.every((s) => s.type === STEPS.id && s.unit === "count")).toBe(true);
@@ -221,7 +231,7 @@ describe("sync engine", () => {
     server.failAfter = undefined;
     health.statsCalls = [];
     await engine().run();
-    expect(health.statsCalls).toEqual([[STEPS.id, "sum", "2026-11-20", "2026-11-27"]]);
+    expect(health.statsCalls).toEqual([[STEPS.id, "sum", "2026-11-20", "2026-11-29"]]);
     expect(store.state.statsOwed).toEqual({});
   });
 
@@ -363,6 +373,76 @@ describe("an erase during a run", () => {
     await engine().run();
     expect(store.state.generation).toBe("g-erased");
     expect(server.ids.size).toBe(count);
+  });
+});
+
+describe("time zone changes", () => {
+  it("sends each type's statistics again for its whole history after the zone changes", async () => {
+    health.typeList = [STEPS, HEART, SLEEP];
+    health.add(STEPS, [sample(1, STEPS, "2024-02-10"), sample(2, STEPS, "2026-11-25")]);
+    health.add(HEART, [sample(3, HEART, "2026-11-01")]);
+    health.add(SLEEP, [sample(4, SLEEP, "2026-11-26")]);
+    await engine().run();
+    expect(store.state.statsZone).toBe("Europe/Berlin");
+    health.statsCalls = [];
+    server.uploads = [];
+    health.zone = "America/New_York";
+    await engine().run();
+    // Two days either side, since the old zone's days may sit up to two days off the new one's.
+    expect(health.statsCalls).toEqual([
+      [STEPS.id, "sum", "2024-02-08", "2026-11-29"],
+      [HEART.id, "average", "2026-10-30", "2026-11-29"],
+      [HEART.id, "min", "2026-10-30", "2026-11-29"],
+      [HEART.id, "max", "2026-10-30", "2026-11-29"],
+    ]);
+    expect(server.uploads.every((u) => u.timeZone === "America/New_York")).toBe(true);
+    expect(store.state.statsZone).toBe("America/New_York");
+    expect(store.state.statsOwed).toEqual({});
+    // Nothing again while the zone stays.
+    health.statsCalls = [];
+    await engine().run();
+    expect(health.statsCalls).toEqual([]);
+  });
+
+  it("keeps the resend owed across a run that stops before it's done", async () => {
+    health.add(STEPS, [sample(1, STEPS, "2026-11-20")]);
+    await engine().run();
+    health.zone = "Asia/Tokyo";
+    // Characteristics go through; the steps statistics don't.
+    server.failAfter = server.uploads.length + 1;
+    await expect(engine().run()).rejects.toThrow("offline");
+    expect(store.state.statsZone).toBe("Asia/Tokyo");
+    expect(store.state.statsOwed).toEqual({ [STEPS.id]: "2026-11-18" });
+    server.failAfter = undefined;
+    health.statsCalls = [];
+    await engine().run();
+    expect(health.statsCalls).toEqual([[STEPS.id, "sum", "2026-11-18", "2026-11-29"]]);
+    expect(store.state.statsOwed).toEqual({});
+  });
+
+  it("tries again next run when HealthKit can't say where a history starts", async () => {
+    health.add(STEPS, [sample(1, STEPS, "2026-11-20")]);
+    await engine().run();
+    health.zone = "Asia/Tokyo";
+    health.firstDayFails = true;
+    health.statsCalls = [];
+    await engine().run();
+    expect(store.state.statsZone).toBe("Europe/Berlin");
+    expect(health.statsCalls).toEqual([]);
+    health.firstDayFails = false;
+    await engine().run();
+    expect(store.state.statsZone).toBe("Asia/Tokyo");
+    expect(health.statsCalls).toEqual([[STEPS.id, "sum", "2026-11-18", "2026-11-29"]]);
+  });
+
+  it("adopts the zone without a resend when none was kept yet", async () => {
+    health.add(STEPS, [sample(1, STEPS, "2026-11-20")]);
+    await engine().run();
+    store.state = { ...store.state, statsZone: undefined };
+    health.statsCalls = [];
+    await engine().run();
+    expect(store.state.statsZone).toBe("Europe/Berlin");
+    expect(health.statsCalls).toEqual([]);
   });
 });
 

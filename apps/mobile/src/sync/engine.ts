@@ -25,6 +25,12 @@ export const DELETIONS_PER_UPLOAD = 5_000;
 export const RECENT_DAYS = 14;
 /** At most this many days in one daily-statistics entry (the server takes 4,000). */
 export const DAYS_PER_ENTRY = 3_000;
+/**
+ * Days beyond a type's records that a whole-history resend also covers: local days in two zones
+ * differ by at most 26 hours (UTC-12 to UTC+14), so after a move the old zone's days the server
+ * holds can start or end up to two days off the new zone's.
+ */
+export const ZONE_MARGIN_DAYS = 2;
 
 export interface Changes {
   readonly samples: readonly SampleUpload[];
@@ -47,6 +53,8 @@ export interface SyncSource {
     from: string,
     to: string,
   ): Promise<{ day: string; value: number }[]>;
+  /** The local day of a type's earliest record, or undefined when it has none. */
+  firstDay(type: HealthType): Promise<string | undefined>;
   /** Profile values such as blood type; null for one that isn't set. */
   characteristics(): Promise<Record<string, string | null>>;
   timeZone(): string;
@@ -65,6 +73,11 @@ export interface SyncState {
    * that stops partway sends them next time.
    */
   readonly statsOwed?: Readonly<Record<string, string>>;
+  /**
+   * The time zone whose days the server's daily statistics are in. When the phone's zone changes,
+   * every quantity type owes its whole history again, in the new zone's days.
+   */
+  readonly statsZone?: string;
   readonly lastSyncAt?: string;
 }
 
@@ -195,8 +208,10 @@ export class SyncEngine {
     };
 
     await send({ characteristics: await this.source.characteristics() });
+    const types = await this.source.types();
+    await this.checkZone(types, () => state, save);
     const failed: { label: string; message: string }[] = [];
-    for (const type of await this.source.types()) {
+    for (const type of types) {
       try {
         await this.syncType(type, () => state, save, send, report);
       } catch (error) {
@@ -211,6 +226,41 @@ export class SyncEngine {
       }
     }
     return failed;
+  }
+
+  /**
+   * After the phone's time zone changed, marks every quantity type already sent as owing its
+   * daily statistics for its whole history, so they're sent again in the new zone's days
+   * (docs/sync-protocol.md). The mark is saved with the new zone in one go; if HealthKit can't
+   * say where a type's history starts, the zone stays as it was and the next run tries again.
+   */
+  private async checkZone(
+    types: readonly HealthType[],
+    state: () => SyncState,
+    save: (next: SyncState) => Promise<void>,
+  ): Promise<void> {
+    const zone = this.source.timeZone();
+    const { statsZone, anchors } = state();
+    if (statsZone === zone) return;
+    // Without a zone yet (a first sync, or state from before zones were kept) the statistics
+    // still to go are in this zone already.
+    let statsOwed = state().statsOwed;
+    if (statsZone !== undefined) {
+      for (const type of types) {
+        if (type.kind !== "quantity" || anchors[type.id] === undefined) continue;
+        let first: string | undefined;
+        try {
+          first = await this.source.firstDay(type);
+        } catch {
+          return;
+        }
+        if (first === undefined) continue;
+        const from = addDays(first, -ZONE_MARGIN_DAYS);
+        const owed = statsOwed?.[type.id];
+        if (owed === undefined || from < owed) statsOwed = { ...statsOwed, [type.id]: from };
+      }
+    }
+    await save({ ...state(), statsZone: zone, ...(statsOwed && { statsOwed }) });
   }
 
   private async syncType(
@@ -258,7 +308,9 @@ export class SyncEngine {
     }
     const owed = state().statsOwed?.[type.id];
     if (owed !== undefined) {
-      await this.sendStats(type, [owed, this.source.dayOf(this.now())], send);
+      // A little past today too, so days an earlier zone ran ahead into are replaced.
+      const until = addDays(this.source.dayOf(this.now()), ZONE_MARGIN_DAYS);
+      await this.sendStats(type, [owed, until], send);
       const { [type.id]: _sent, ...rest } = state().statsOwed ?? {};
       await save({ ...state(), statsOwed: rest });
     }

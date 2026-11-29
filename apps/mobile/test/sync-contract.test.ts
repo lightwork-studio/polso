@@ -147,6 +147,7 @@ describe("what the phone sends, the server accepts", () => {
           { day: from, value: 1 },
           { day: to, value: 2 },
         ],
+        firstDay: async () => undefined,
         characteristics: async () => ({ HKCharacteristicTypeIdentifierBloodType: "A+" }),
         timeZone: () => "Europe/Berlin",
         dayOf: (d) => d.toISOString().slice(0, 10),
