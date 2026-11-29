@@ -402,9 +402,11 @@ export const healthKitSync: SyncSource = {
   },
 
   async firstDay(type) {
+    // With the unit given, as changes() does, so the library needn't look up a preferred one.
     const [first] = await queryQuantitySamples(type.id as QuantityTypeIdentifier, {
       limit: 1,
       ascending: true,
+      unit: agentUnit(type) as never,
     });
     return first ? formatDay(first.startDate) : undefined;
   },

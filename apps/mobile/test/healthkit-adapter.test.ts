@@ -270,6 +270,7 @@ describe("sync reads", () => {
     expect(fake.queryQuantitySamples).toHaveBeenCalledWith("HKQuantityTypeIdentifierStepCount", {
       limit: 1,
       ascending: true,
+      unit: "count",
     });
     fake.queryQuantitySamples.mockResolvedValueOnce([]);
     expect(await healthKitSync.firstDay(steps)).toBeUndefined();
