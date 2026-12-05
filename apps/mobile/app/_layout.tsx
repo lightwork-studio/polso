@@ -1,13 +1,13 @@
-import { Link, Stack } from "expo-router";
+import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
-import { AppState, Text } from "react-native";
+import { AppState } from "react-native";
 import { agentAccess } from "../src/mcp/runtime";
 import { syncController } from "../src/sync/runtime";
 import { useColors } from "../src/ui/theme";
 
-// A pairing link opened from a cold start still has the Health list to go back to.
-export const unstable_settings = { initialRouteName: "index" };
+// A pairing link opened from a cold start still has the tabs to go back to.
+export const unstable_settings = { initialRouteName: "(tabs)" };
 
 export default function RootLayout() {
   const colors = useColors();
@@ -24,27 +24,28 @@ export default function RootLayout() {
     return () => subscription.remove();
   }, []);
 
-  const headerLink = (href: "/agents" | "/server", label: string) => () => (
-    <Link href={href} accessibilityRole="button">
-      <Text style={{ color: colors.text, fontSize: 17 }}>{label}</Text>
-    </Link>
-  );
+  const sheet = {
+    presentation: "formSheet" as const,
+    sheetGrabberVisible: true,
+    sheetAllowedDetents: [1] as number[],
+    contentStyle: { backgroundColor: colors.background },
+    headerStyle: { backgroundColor: colors.background },
+    headerTintColor: colors.brand,
+    headerTitleStyle: { color: colors.text },
+    headerShadowVisible: false,
+  };
 
   return (
     <>
       <StatusBar style="auto" />
-      <Stack screenOptions={{ headerLargeTitle: true }}>
+      <Stack screenOptions={{ contentStyle: { backgroundColor: colors.background } }}>
+        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen
-          name="index"
-          options={{
-            title: "Polso",
-            headerLeft: headerLink("/server", "Server"),
-            headerRight: headerLink("/agents", "Agents"),
-          }}
+          name="welcome"
+          options={{ presentation: "fullScreenModal", headerShown: false, gestureEnabled: false }}
         />
-        <Stack.Screen name="agents" options={{ title: "Agent access" }} />
-        <Stack.Screen name="server" options={{ title: "Your server" }} />
-        <Stack.Screen name="pair" options={{ title: "Pair", headerLargeTitle: false }} />
+        <Stack.Screen name="pair" options={{ ...sheet, title: "Pair server" }} />
+        <Stack.Screen name="agent-setup" options={{ ...sheet, title: "Set up an agent" }} />
       </Stack>
     </>
   );
