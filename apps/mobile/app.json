@@ -34,7 +34,13 @@
       "typedRoutes": false
     },
     "updates": {
-      "enabled": false
+      "url": "https://u.expo.dev/ad043963-e700-48ca-aa55-c7a00387571b"
+    },
+    "owner": "webertim",
+    "extra": {
+      "eas": {
+        "projectId": "ad043963-e700-48ca-aa55-c7a00387571b"
+      }
     }
   }
 }
