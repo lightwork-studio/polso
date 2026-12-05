@@ -10,6 +10,7 @@ export const CHANNEL = "preflight";
 
 interface AppConfig {
   owner?: string;
+  runtimeVersion?: string | { policy?: string };
   ios?: { bundleIdentifier?: string };
   updates?: { enabled?: boolean; url?: string };
   extra?: { eas?: { projectId?: string } };
@@ -33,6 +34,11 @@ export function preflightProblems(app: AppConfig, eas: EasJson): string[] {
     app.updates?.url !== `https://u.expo.dev/${projectId}`
   ) {
     problems.push("The preview app doesn't take updates from its own EAS project.");
+  }
+  // preflight.sh looks builds up by fingerprint, which is the runtime version only under this policy.
+  const runtime = app.runtimeVersion;
+  if (typeof runtime !== "object" || runtime.policy !== "fingerprint") {
+    problems.push("The preview app's runtime version doesn't use the fingerprint policy.");
   }
   if (app.ios?.bundleIdentifier !== "app.polso.preview") {
     problems.push(`The preview app's bundle ID is ${app.ios?.bundleIdentifier}.`);

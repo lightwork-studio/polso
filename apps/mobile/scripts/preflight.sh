@@ -65,11 +65,14 @@ if [ -z "$runtime" ]; then
 fi
 echo "Commit $commit, iOS runtime version $runtime"
 
-# Counts the builds on stdin that are queued, running or done; simulator builds never count.
+# Counts the builds on stdin that are queued, running or done; simulator builds never count. TestFlight
+# builds expire after 90 days, so a build older than 80 days doesn't count either: the next push
+# makes a new one before testers lose the app.
 count_builds() {
   node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{
     const ok=new Set(["NEW","IN_QUEUE","IN_PROGRESS","FINISHED"]);
-    console.log(JSON.parse(s||"[]").filter(b=>ok.has(b.status)&&!b.isForIosSimulator).length)})'
+    const fresh=(b)=>Date.now()-Date.parse(b.createdAt)<80*24*60*60*1000;
+    console.log(JSON.parse(s||"[]").filter(b=>ok.has(b.status)&&!b.isForIosSimulator&&fresh(b)).length)})'
 }
 
 # A build that is queued or running counts too: an update published now reaches it once installed.

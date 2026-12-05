@@ -1,4 +1,6 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { committedConfig, preflightProblems } from "../scripts/preflight-config.mts";
 
@@ -6,6 +8,7 @@ const projectId = "0b8f2c1e-3d4a-4f5b-9c6d-7e8f9a0b1c2d";
 const ready = () => ({
   app: {
     owner: "webertim",
+    runtimeVersion: { policy: "fingerprint" } as string | { policy?: string },
     ios: { bundleIdentifier: "app.polso.preview" },
     updates: { url: `https://u.expo.dev/${projectId}` },
     extra: { eas: { projectId } },
@@ -43,6 +46,16 @@ it("refuses a build whose updates would come from elsewhere or not at all", () =
   expect(preflightProblems(other.app, other.eas)).toHaveLength(1);
 });
 
+it("refuses a runtime version that isn't the fingerprint builds are looked up by", () => {
+  for (const runtimeVersion of ["0.1.0", { policy: "appVersion" }]) {
+    const { app, eas } = ready();
+    app.runtimeVersion = runtimeVersion;
+    expect(preflightProblems(app, eas)).toEqual([
+      "The preview app's runtime version doesn't use the fingerprint policy.",
+    ]);
+  }
+});
+
 it("refuses the wrong channel, variant, bundle ID or a submission without a group", () => {
   const { app, eas } = ready();
   eas.build.preview.channel = "preview";
@@ -70,4 +83,17 @@ it("names only scripts that exist in the preflight script", () => {
   for (const path of referenced) {
     expect(existsSync(new URL(`../${path}`, import.meta.url)), path).toBe(true);
   }
+});
+
+it("runs the check when preflight.sh calls it, and fails the run on any problem", () => {
+  const mobile = fileURLToPath(new URL("..", import.meta.url));
+  const run = spawnSync(process.execPath, ["scripts/preflight-config.mts"], {
+    cwd: mobile,
+    encoding: "utf8",
+  });
+  const { app, eas } = committedConfig();
+  const problems = preflightProblems(app, eas);
+  // A check that skipped itself would exit 0 with nothing printed, and preflight.sh would ship.
+  expect(run.stderr.trim().split(/\r?\n/).filter(Boolean)).toEqual(problems);
+  expect(run.status).toBe(problems.length > 0 ? 1 : 0);
 });

@@ -40,8 +40,11 @@ reachable. Polso Preview runs on its own: the **Preflight** workflow ships every
 - When a TestFlight build exists for the revision's runtime version (the fingerprint of the
   native layer), the workflow publishes the JavaScript as an update on the `preflight` channel,
   and installed builds pick it up on their next launches.
-- When the native layer changed, it builds the app on a GitHub macOS runner and submits it to
-  TestFlight. Run the workflow by hand with **build** ticked to force a new build.
+- When the native layer changed, or the newest build is more than 80 days old (TestFlight builds
+  expire after 90), it builds the app on a GitHub macOS runner and submits it to TestFlight. Run
+  the workflow by hand with **build** ticked to force a new build.
+- Only the tip of `main` ships. If the newest commit fails CI, nothing ships until a later one
+  passes.
 
 It runs only in `lightwork-studio/polso`, only for CI runs of pushes to `main`, and only while
 `POLSO_PREFLIGHT_ENABLED` is `true` in the `polso-preflight` environment, which holds the
