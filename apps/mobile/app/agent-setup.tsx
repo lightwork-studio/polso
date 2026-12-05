@@ -3,8 +3,9 @@ import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useState, useSyncExternalStore } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { agentAccess } from "../src/mcp/runtime";
-import { claudeCodeCommand, endpointUrl, jsonConfig } from "../src/mcp/setup";
+import { endpointUrl } from "../src/mcp/setup";
 import { useAddress } from "../src/ui/address";
+import { setupText } from "../src/ui/setup-text";
 import { doneItem } from "../src/ui/stack";
 import {
   Button,
@@ -28,12 +29,12 @@ export default function AgentSetup() {
   const state = useSyncExternalStore(agentAccess.subscribe, agentAccess.getState);
   const url = endpointUrl(useAddress(state.status.name === "on"));
   const token = state.token;
-  const [toast, showToast] = useToast();
+  const [toast, showToast] = useToast({ aboveTabBar: false });
 
-  const build = tab === "claude" ? claudeCodeCommand : jsonConfig;
-  const text = url && token ? build(url, token) : undefined;
+  const texts = url && token ? setupText(tab, url, token) : undefined;
+  const text = texts?.copy;
   // Shown with the token shortened; the copy has it whole.
-  const shown = url && token ? build(url, `${token.slice(0, 6)}…${token.slice(-4)}`) : undefined;
+  const shown = texts?.shown;
   const what = tab === "claude" ? "Command" : "Config";
 
   const copy = () => {

@@ -38,3 +38,14 @@ export function createWelcomeSignal() {
 }
 
 export const welcomeSignal = createWelcomeSignal();
+
+/**
+ * Whether the Health tab, coming into view, is back from an answered welcome. The signal is only
+ * taken while the tab waits for it, so an answer is never used up by an unrelated focus.
+ */
+export function backFromWelcome(
+  phase: string,
+  signal: Pick<ReturnType<typeof createWelcomeSignal>, "take">,
+): boolean {
+  return phase === "needsAccess" && signal.take();
+}

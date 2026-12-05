@@ -1,8 +1,8 @@
 import { router, Stack, useLocalSearchParams } from "expo-router";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { SyncError } from "../src/sync/client";
-import { hostOf, parsePairingLink } from "../src/sync/link";
+import { hostOf, type PairingLink, parsePairingLink } from "../src/sync/link";
 import { syncController } from "../src/sync/runtime";
 import { sheetExit } from "../src/ui/sheet";
 import { cancelItem, doneItem } from "../src/ui/stack";
@@ -31,58 +31,71 @@ function close(to: "/" | "/server" = "/") {
 export default function Pair() {
   const colors = useColors();
   const params = useLocalSearchParams<{ server?: string; code?: string }>();
-  const link = parsePairingLink(
-    `polso://pair?${new URLSearchParams({
-      server: String(params.server ?? ""),
-      code: String(params.code ?? ""),
-    })}`,
-  );
+  const server = String(params.server ?? "");
+  const code = String(params.code ?? "");
+  const link = parsePairingLink(`polso://pair?${new URLSearchParams({ server, code })}`);
   const current = useSyncExternalStore(syncController.subscribe, syncController.getView).server;
   useEffect(() => {
     void syncController.load().catch(() => undefined);
   }, []);
+
   const [step, setStep] = useState<"confirm" | "pairing" | "done">("confirm");
   const [problem, setProblem] = useState<string>();
-  // The server this sheet paired with. A second link can arrive while it's open, and the
-  // "Paired" screen must still name the server the data goes to.
+  // The link being paired, and the server it paired with. Another link can arrive while this
+  // sheet is open; what's on screen must still be about the pairing that ran.
+  const [pending, setPending] = useState<PairingLink>();
   const [paired, setPaired] = useState<string>();
-  const server = String(params.server ?? "");
-  const code = String(params.code ?? "");
+  const latest = useRef(link);
+  latest.current = link;
+
   useEffect(() => {
-    // A new link while this sheet is open starts over at the confirmation for that link.
+    // A new link while the sheet is open starts over at the confirmation for that link, once
+    // any pairing in flight has settled.
     if (!server && !code) return;
-    setStep((current) => (current === "pairing" ? current : "confirm"));
+    setStep((now) => (now === "pairing" ? now : "confirm"));
     setProblem(undefined);
   }, [server, code]);
 
-  if (!link) {
-    return (
-      <>
-        <Stack.Screen options={{ unstable_headerLeftItems: () => [cancelItem(() => close())] }} />
-        <GroupedScroll>
-          <View style={styles.hero}>
-            <Text style={[styles.heroTitle, { color: colors.text }]}>Link not usable</Text>
-            <Text style={[styles.heroText, { color: colors.muted }]}>
-              This pairing link isn't complete, or its server doesn't use https. Make a new link on
-              the server with polso-server admin pair.
-            </Text>
-          </View>
-        </GroupedScroll>
-      </>
+  const pair = (target: PairingLink) => {
+    setStep("pairing");
+    setPending(target);
+    setProblem(undefined);
+    syncController.pair(target).then(
+      // The first sync runs on; the Server tab shows how far it got.
+      () => {
+        setPaired(target.server);
+        setStep("done");
+      },
+      (error: unknown) => {
+        setStep("confirm");
+        // A newer link is on screen by now: its confirmation shouldn't carry this error.
+        if (latest.current?.server !== target.server || latest.current?.code !== target.code) {
+          return;
+        }
+        setProblem(
+          error instanceof SyncError ? error.message : "Couldn't save the pairing on this phone.",
+        );
+      },
     );
-  }
+  };
 
-  const url = new URL(link.server);
+  const done = step === "done" && paired;
+  // While pairing, the screen stays on the link being paired. Leaving is allowed as before:
+  // the pairing carries on, and the Server tab shows how it went.
+  const shown = step === "pairing" && pending ? pending : link;
+  const header = (
+    <Stack.Screen
+      options={{
+        unstable_headerLeftItems: () => (done ? [] : [cancelItem(() => close())]),
+        unstable_headerRightItems: () => (done ? [doneItem(() => close())] : []),
+      }}
+    />
+  );
 
-  if (step === "done" && paired) {
+  if (done) {
     return (
       <>
-        <Stack.Screen
-          options={{
-            unstable_headerLeftItems: () => [],
-            unstable_headerRightItems: () => [doneItem(() => close())],
-          }}
-        />
+        {header}
         <GroupedScroll>
           <View style={[styles.hero, styles.heroDone]}>
             <View style={[styles.tile, { backgroundColor: colors.brandSoft }]}>
@@ -99,11 +112,7 @@ export default function Pair() {
             <Row label="When Polso opens" detail="Sends what changed" />
             <Row label="In the background" detail="When Health has new data" />
           </Group>
-          <SectionFooter
-            text={
-              "iOS decides when to wake Polso, at most about hourly for each type. Unpair any time on the Server tab."
-            }
-          />
+          <SectionFooter text="iOS decides when to wake Polso, at most about hourly for each type. Unpair any time on the Server tab." />
           <Spacer height={28} />
           <Button label="Show progress" onPress={() => close("/server")} />
         </GroupedScroll>
@@ -111,35 +120,27 @@ export default function Pair() {
     );
   }
 
-  const pair = () => {
-    setStep("pairing");
-    setProblem(undefined);
-    const pairing = link;
-    syncController.pair(pairing).then(
-      // The first sync runs on; the Server tab shows how far it got.
-      () => {
-        setPaired(pairing.server);
-        setStep("done");
-      },
-      (error: unknown) => {
-        setStep("confirm");
-        setProblem(
-          error instanceof SyncError ? error.message : "Couldn't save the pairing on this phone.",
-        );
-      },
+  if (!shown) {
+    return (
+      <>
+        {header}
+        <GroupedScroll>
+          <View style={styles.hero}>
+            <Text style={[styles.heroTitle, { color: colors.text }]}>Link not usable</Text>
+            <Text style={[styles.heroText, { color: colors.muted }]}>
+              This pairing link isn't complete, or its server doesn't use https. Make a new link on
+              the server with polso-server admin pair.
+            </Text>
+          </View>
+        </GroupedScroll>
+      </>
     );
-  };
+  }
 
+  const url = new URL(shown.server);
   return (
     <>
-      <Stack.Screen
-        options={{
-          unstable_headerLeftItems: () => [cancelItem(() => close(), step === "pairing")],
-          unstable_headerRightItems: () => [],
-          // Swiping the sheet away mustn't hide a pairing still in flight or its error.
-          gestureEnabled: step !== "pairing",
-        }}
-      />
+      {header}
       <GroupedScroll>
         <View style={styles.hero}>
           <Text style={[styles.heroTitle, { color: colors.text }]} selectable>
@@ -157,12 +158,8 @@ export default function Pair() {
           <Row label="Connection" detail="https" />
           <Row label="First sync" detail="Your whole history" />
         </Group>
-        <SectionFooter
-          text={
-            "Anyone can make a pairing link. Pair only with a server you run or trust: whoever runs it can read everything Polso sends. Polso pairs with one server at a time."
-          }
-        />
-        {current && current !== link.server ? (
+        <SectionFooter text="Anyone can make a pairing link. Pair only with a server you run or trust: whoever runs it can read everything Polso sends. Polso pairs with one server at a time." />
+        {current && current !== shown.server ? (
           <SectionFooter
             tone="warn"
             text={`This replaces ${hostOf(current)}, which Polso sends your data to now. That server keeps its copy; to erase it, unpair there first with Erase its copy.`}
@@ -172,7 +169,7 @@ export default function Pair() {
         <Spacer height={28} />
         <Button
           label={step === "pairing" ? "Pairing…" : "Pair"}
-          onPress={pair}
+          onPress={() => pair(shown)}
           disabled={step === "pairing"}
         />
       </GroupedScroll>

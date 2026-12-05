@@ -1,15 +1,4 @@
-import {
-  Children,
-  cloneElement,
-  Fragment,
-  isValidElement,
-  type ReactElement,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import {
   Image,
   Pressable,
@@ -22,6 +11,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { flatten } from "./children";
 import type { Tone } from "./status";
 
 // Warm paper behind white grouped cards, ink text, and the icon's red as the one brand colour.
@@ -123,17 +113,6 @@ export function Group({ children }: { children: ReactNode }) {
       ))}
     </View>
   );
-}
-
-/** The rows in `children`, with fragments opened up so each row gets its separator. */
-function flatten(children: ReactNode, prefix = ""): ReactElement[] {
-  return Children.toArray(children).flatMap((child) => {
-    if (!isValidElement<{ children?: ReactNode }>(child)) return [];
-    const key = prefix + String(child.key);
-    return child.type === Fragment
-      ? flatten(child.props.children, key)
-      : [cloneElement(child, { key })];
-  });
 }
 
 export interface RowProps {
@@ -282,10 +261,10 @@ export function Button({
 }
 
 /** A short confirmation that floats above the tab bar, such as "Address copied". */
-export function useToast(): [ReactNode, (text: string) => void] {
+export function useToast({ aboveTabBar = true } = {}): [ReactNode, (text: string) => void] {
   const colors = useColors();
-  // Clear of the floating tab bar.
-  const bottom = useSafeAreaInsets().bottom + 72;
+  // Clear of the floating tab bar, on screens that have one.
+  const bottom = useSafeAreaInsets().bottom + (aboveTabBar ? 72 : 16);
   const [text, setText] = useState<string>();
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);

@@ -17,7 +17,7 @@ import {
 import { overview } from "../../../src/health/areas";
 import { healthKit } from "../../../src/health/healthkit";
 import { type Preview, readPreviews } from "../../../src/health/reader";
-import { firstStep, welcomeSignal } from "../../../src/health/start";
+import { backFromWelcome, firstStep, welcomeSignal } from "../../../src/health/start";
 import { previewLabel, summarize } from "../../../src/health/summary";
 import { agentAccess } from "../../../src/mcp/runtime";
 import { syncController } from "../../../src/sync/runtime";
@@ -101,7 +101,7 @@ export default function Health() {
   const phaseName = phase.name;
   useFocusEffect(
     useCallback(() => {
-      if (phaseName === "needsAccess" && welcomeSignal.take()) void check(true);
+      if (backFromWelcome(phaseName, welcomeSignal)) void check(true);
     }, [phaseName, check]),
   );
 

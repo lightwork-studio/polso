@@ -1,7 +1,10 @@
 import type { HealthType } from "@polso/mcp/health/catalog";
+import { createElement, Fragment } from "react";
 import { describe, expect, it } from "vitest";
 import type { HealthSource } from "../src/health/reader";
-import { createWelcomeSignal, firstStep } from "../src/health/start";
+import { backFromWelcome, createWelcomeSignal, firstStep } from "../src/health/start";
+import { flatten } from "../src/ui/children";
+import { setupText, shortToken } from "../src/ui/setup-text";
 import { sheetExit } from "../src/ui/sheet";
 
 const steps: HealthType = {
@@ -83,5 +86,53 @@ describe("closing a sheet", () => {
       pop: "none",
       navigate: "/server",
     });
+  });
+});
+
+describe("coming back from the welcome", () => {
+  it("reads only when the tab waits for an answer that was given", () => {
+    const signal = createWelcomeSignal();
+    expect(backFromWelcome("needsAccess", signal)).toBe(false);
+    signal.answer();
+    // A focus while the tab isn't waiting leaves the answer for later.
+    expect(backFromWelcome("done", signal)).toBe(false);
+    expect(backFromWelcome("needsAccess", signal)).toBe(true);
+    expect(backFromWelcome("needsAccess", signal)).toBe(false);
+  });
+});
+
+describe("setup text", () => {
+  const token = "AbCdEf0123456789-_ghijklmnopqrstuvwxyzWXYZ7f2c";
+  const url = "http://192.168.1.42:8765/mcp";
+
+  it("copies the whole token but shows only its ends", () => {
+    for (const kind of ["claude", "json"] as const) {
+      const { copy, shown } = setupText(kind, url, token);
+      expect(copy).toContain(token);
+      expect(shown).not.toContain(token);
+      expect(shown).not.toContain(token.slice(6, -4));
+      expect(shown).toContain(shortToken(token));
+      expect(shown).toContain(url);
+    }
+  });
+});
+
+describe("group rows", () => {
+  it("opens fragments so each row is separate, with unique keys", () => {
+    const row = (label: string) => createElement("Row", { label });
+    const rows = flatten([
+      row("Server"),
+      createElement(Fragment, null, row("Couldn't sync"), row("Try again")),
+      false,
+      null,
+      row("Last sync"),
+    ]);
+    expect(rows.map((r) => (r.props as { label: string }).label)).toEqual([
+      "Server",
+      "Couldn't sync",
+      "Try again",
+      "Last sync",
+    ]);
+    expect(new Set(rows.map((r) => r.key)).size).toBe(rows.length);
   });
 });
