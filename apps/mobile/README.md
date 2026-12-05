@@ -18,8 +18,9 @@ and bundle exports are ignored by Git.
 `POLSO_APP_VARIANT` picks the app identity. Each variant has its own bundle ID, so all three can be
 installed on one phone, each with its own Health permissions.
 
-Only Polso Dev is linked to an EAS project so far (`@webertim/polso-dev`), so EAS builds of the
-TestFlight and App Store apps stop at project linking until they get projects of their own.
+Polso Dev (`@webertim/polso-dev`) and Polso Preview (`@webertim/polso-preview`) are linked to
+EAS projects. EAS builds of the App Store app stop at project linking until it gets a project of
+its own. A linked variant takes over-the-air updates from its own project only.
 
 | App           | iOS bundle ID          | `POLSO_APP_VARIANT`     |
 | ------------- | ---------------------- | ----------------------- |
@@ -29,6 +30,28 @@ TestFlight and App Store apps stop at project linking until they get projects of
 
 If you distribute a fork, give it its own bundle IDs, name and icon, as described in the
 [branding terms](../../TRADEMARKS.md).
+
+## Preflight
+
+Polso Dev loads its JavaScript from the dev server, so it only runs while that server is
+reachable. Polso Preview runs on its own: the **Preflight** workflow ships every revision of
+`main` that passed CI to its internal TestFlight group.
+
+- When a TestFlight build exists for the revision's runtime version (the fingerprint of the
+  native layer), the workflow publishes the JavaScript as an update on the `preflight` channel,
+  and installed builds pick it up on their next launches.
+- When the native layer changed, it builds the app on a GitHub macOS runner and submits it to
+  TestFlight. Run the workflow by hand with **build** ticked to force a new build.
+
+It runs only in `lightwork-studio/polso`, only for CI runs of pushes to `main`, and only while
+`POLSO_PREFLIGHT_ENABLED` is `true` in the `polso-preflight` environment, which holds the
+Expo token and the App Store Connect key. `scripts/preflight.sh` does the work, and
+`scripts/preflight-config.mts` refuses to ship until the app is linked to its EAS project, its
+App Store Connect record and a TestFlight group. To stop shipping, set the switch to `false`. To
+roll back an update, republish the previous one with `eas update:republish`.
+
+Polso Preview has its own bundle ID, so it asks for Health access again and pairs with your
+server separately from Polso Dev.
 
 ## Health access
 

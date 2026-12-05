@@ -30,13 +30,23 @@ it("builds the Dev app on its own EAS project and leaves the others unlinked", (
     keep: 1,
     eas: { keepToo: 2, projectId: "e700bfb2-1592-4d37-a382-6055bff6b4b7" },
   });
-  // Without projects of their own, the App Store and TestFlight apps must not borrow Dev's.
-  for (const variant of ["preview", "production"]) {
+  // Without a project of its own, the App Store app must not borrow another's, nor ask for updates.
+  vi.stubEnv("POLSO_APP_VARIANT", "production");
+  const app = resolveApp();
+  expect(app.owner).toBeUndefined();
+  expect(app.extra?.eas).toBeUndefined();
+  expect(app.updates).toEqual({ enabled: false });
+});
+
+it("takes updates only from the variant's own EAS project", () => {
+  const projects = ["development", "preview"].map((variant) => {
     vi.stubEnv("POLSO_APP_VARIANT", variant);
     const app = resolveApp();
-    expect(app.owner).toBeUndefined();
-    expect(app.extra?.eas).toBeUndefined();
-  }
+    expect(app.updates).toEqual({ url: `https://u.expo.dev/${app.extra.eas.projectId}` });
+    return app.extra.eas.projectId;
+  });
+  // A TestFlight build on Dev's project would take Dev's updates, or none.
+  expect(new Set(projects).size).toBe(2);
 });
 
 it("gives each variant its own bundle ID so they install side by side", () => {

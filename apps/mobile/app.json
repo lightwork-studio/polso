@@ -34,7 +34,13 @@
       "typedRoutes": false
     },
     "updates": {
-      "enabled": false
+      "url": "https://u.expo.dev/PENDING-POLSO-PREVIEW-PROJECT-ID"
+    },
+    "owner": "webertim",
+    "extra": {
+      "eas": {
+        "projectId": "PENDING-POLSO-PREVIEW-PROJECT-ID"
+      }
     }
   }
 }

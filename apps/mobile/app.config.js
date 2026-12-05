@@ -1,6 +1,7 @@
 // app.json describes the TestFlight preview. The other variants change only the app's identity,
 // so each installs side by side on one phone with its own Health permissions and data.
-// Each variant builds on EAS under its own project once it has one; forks set their own.
+// Each variant builds on EAS under its own project once it has one; forks set their own. A linked
+// variant takes over-the-air updates from its project; the build profile picks the channel.
 const EXPO_OWNER = "webertim";
 const variants = {
   development: {
@@ -9,7 +10,12 @@ const variants = {
     bundleIdentifier: "app.polso.dev",
     projectId: "e700bfb2-1592-4d37-a382-6055bff6b4b7",
   },
-  preview: { name: "Polso Preview", slug: "polso-preview", bundleIdentifier: "app.polso.preview" },
+  preview: {
+    name: "Polso Preview",
+    slug: "polso-preview",
+    bundleIdentifier: "app.polso.preview",
+    projectId: "PENDING-POLSO-PREVIEW-PROJECT-ID",
+  },
   production: { name: "Polso", slug: "polso", bundleIdentifier: "app.polso.production" },
 };
 
@@ -20,14 +26,19 @@ module.exports = ({ config }) => {
   }
 
   const { bundleIdentifier, projectId, ...app } = variants[variant];
+  // app.json links the preview to its project. Drop that link, so a variant only ever carries its
+  // own project, or none.
+  const { owner: _owner, updates: _updates, extra: baseExtra, ...shared } = config;
+  const { projectId: _linked, ...eas } = baseExtra?.eas ?? {};
+  const extra = { ...baseExtra, eas: { ...eas, ...(projectId && { projectId }) } };
+  if (Object.keys(extra.eas).length === 0) delete extra.eas;
   return {
-    ...config,
+    ...shared,
     ...app,
     scheme: app.slug,
     ios: { ...config.ios, bundleIdentifier },
-    ...(projectId && {
-      owner: EXPO_OWNER,
-      extra: { ...config.extra, eas: { ...config.extra?.eas, projectId } },
-    }),
+    updates: projectId ? { url: `https://u.expo.dev/${projectId}` } : { enabled: false },
+    ...(projectId && { owner: EXPO_OWNER }),
+    ...(Object.keys(extra).length > 0 && { extra }),
   };
 };
