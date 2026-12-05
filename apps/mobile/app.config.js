@@ -28,7 +28,8 @@ module.exports = ({ config }) => {
   const { bundleIdentifier, projectId, ...app } = variants[variant];
   // app.json links the preview to its project. Drop that link, so a variant only ever carries its
   // own project, or none.
-  const { owner: _owner, updates: _updates, extra: baseExtra, ...shared } = config;
+  const { owner: _owner, updates: baseUpdates, extra: baseExtra, ...shared } = config;
+  const { enabled: _enabled, url: _url, ...updateSettings } = baseUpdates ?? {};
   const { projectId: _linked, ...eas } = baseExtra?.eas ?? {};
   const extra = { ...baseExtra, eas: { ...eas, ...(projectId && { projectId }) } };
   if (Object.keys(extra.eas).length === 0) delete extra.eas;
@@ -37,7 +38,9 @@ module.exports = ({ config }) => {
     ...app,
     scheme: app.slug,
     ios: { ...config.ios, bundleIdentifier },
-    updates: projectId ? { url: `https://u.expo.dev/${projectId}` } : { enabled: false },
+    updates: projectId
+      ? { ...updateSettings, url: `https://u.expo.dev/${projectId}` }
+      : { ...updateSettings, enabled: false },
     ...(projectId && { owner: EXPO_OWNER }),
     ...(Object.keys(extra).length > 0 && { extra }),
   };

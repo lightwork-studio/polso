@@ -2,7 +2,7 @@
 // builds, submits or publishes anything: the app is linked to its EAS project and takes updates
 // from it, the build profile uses the preflight channel, and the submission names the App Store
 // Connect record and an internal TestFlight group. Run: `node scripts/preflight-config.mts`.
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
@@ -70,7 +70,12 @@ export function committedConfig(): { app: AppConfig; eas: EasJson } {
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+// Compared through realpath: import.meta.url resolves symlinks and argv[1] doesn't, and a check that
+// silently skips itself would let a run ship unchecked.
+if (
+  process.argv[1] &&
+  realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])
+) {
   const { app, eas } = committedConfig();
   const problems = preflightProblems(app, eas);
   if (problems.length > 0) {

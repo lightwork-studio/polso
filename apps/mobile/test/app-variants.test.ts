@@ -47,6 +47,13 @@ it("takes updates only from the variant's own EAS project", () => {
   });
   // A TestFlight build on Dev's project would take Dev's updates, or none.
   expect(new Set(projects).size).toBe(2);
+  // Other update settings in app.json reach every variant; only the project link is per variant.
+  const withSettings = { ...base, updates: { ...base.updates, checkAutomatically: "ON_LOAD" } };
+  vi.stubEnv("POLSO_APP_VARIANT", "production");
+  expect(resolve({ config: withSettings }).updates).toEqual({
+    checkAutomatically: "ON_LOAD",
+    enabled: false,
+  });
 });
 
 it("gives each variant its own bundle ID so they install side by side", () => {
