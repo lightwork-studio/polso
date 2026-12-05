@@ -26,8 +26,8 @@ asc_key_id="${ASC_API_KEY_ID:-}"
 asc_issuer_id="${ASC_API_ISSUER_ID:-}"
 unset ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID
 
-EAS_CLI="eas-cli@27.11.0"
-eas() { npx --yes "$EAS_CLI" "$@"; }
+# The lockfile pins eas-cli and everything it loads, since it runs with the release credentials.
+eas() { pnpm exec eas "$@"; }
 
 # Runs finish in any order, and old runs can be re-run: only main's newest commit ships, so an
 # older bundle never replaces a newer one on testers' phones.
@@ -44,7 +44,7 @@ if [ -n "${PREFLIGHT_SHA:-}" ]; then
 fi
 
 # The project and App Store record are set when Polso Preview gets them; refuse placeholders.
-node scripts/preflight-config.mjs
+node scripts/preflight-config.mts
 
 commit="$(git rev-parse --short HEAD)"
 message="$commit $(git log -1 --format=%s)"

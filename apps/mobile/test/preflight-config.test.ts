@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { committedConfig, preflightProblems } from "../scripts/preflight-config.mts";
 
@@ -60,4 +61,13 @@ it("refuses the wrong channel, variant, bundle ID or a submission without a grou
 it("finds the committed configuration ready to ship", () => {
   const { app, eas } = committedConfig();
   expect(preflightProblems(app, eas)).toEqual([]);
+});
+
+it("names only scripts that exist in the preflight script", () => {
+  const script = readFileSync(new URL("../scripts/preflight.sh", import.meta.url), "utf8");
+  const referenced = [...script.matchAll(/\bscripts\/[\w.-]+/g)].map((match) => match[0]);
+  expect(referenced).toContain("scripts/preflight-config.mts");
+  for (const path of referenced) {
+    expect(existsSync(new URL(`../${path}`, import.meta.url)), path).toBe(true);
+  }
 });
