@@ -70,7 +70,6 @@ it("refuses the wrong channel, variant, bundle ID or a submission without a grou
   ]);
 });
 
-// Fails until Polso Preview's EAS project and App Store Connect record exist and are filled in.
 it("finds the committed configuration ready to ship", () => {
   const { app, eas } = committedConfig();
   expect(preflightProblems(app, eas)).toEqual([]);
@@ -96,4 +95,7 @@ it("runs the check when preflight.sh calls it, and fails the run on any problem"
   // A check that skipped itself would exit 0 with nothing printed, and preflight.sh would ship.
   expect(run.stderr.trim().split(/\r?\n/).filter(Boolean)).toEqual(problems);
   expect(run.status).toBe(problems.length > 0 ? 1 : 0);
+  expect(run.stdout.trim()).toBe(
+    problems.length > 0 ? "" : "The preflight configuration is ready to ship.",
+  );
 });

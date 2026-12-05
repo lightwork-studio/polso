@@ -88,4 +88,6 @@ if (
     for (const problem of problems) console.error(problem);
     process.exit(1);
   }
+  // Printed only after the check ran, so a test can tell a pass from a check that skipped itself.
+  console.log("The preflight configuration is ready to ship.");
 }
