@@ -170,7 +170,6 @@ export default function Server() {
             {
               type: "button",
               label: "Sync now",
-              tintColor: colors.brand,
               disabled: syncing,
               onPress: () => void syncController.syncNow(),
             },

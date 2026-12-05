@@ -15,7 +15,8 @@ export function TabStack() {
         headerLargeStyle: { backgroundColor: colors.background },
         headerTitleStyle: { color: colors.text },
         headerLargeTitleStyle: { color: colors.text },
-        headerTintColor: colors.brand,
+        // Bar buttons sit on glass on iOS 26, where the brand red is too faint: they use the text colour.
+        headerTintColor: colors.text,
         headerBlurEffect: "systemChromeMaterial",
         // A custom view gets a glass capsule on iOS 26 unless it asks not to.
         unstable_headerLeftItems: () => [

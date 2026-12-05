@@ -122,7 +122,6 @@ export default function Health() {
               label: "Read again",
               icon: { type: "sfSymbol", name: "arrow.clockwise" },
               accessibilityLabel: "Read again",
-              tintColor: colors.brand,
               disabled: phase.name !== "done" && phase.name !== "failed",
               onPress: readAgain,
             },
@@ -134,7 +133,6 @@ export default function Health() {
                   onChangeText: (event) => setQuery(event.nativeEvent.text),
                   onCancelButtonPress: () => setQuery(""),
                   hideWhenScrolling: true,
-                  tintColor: colors.brand,
                 }
               : undefined,
         }}
