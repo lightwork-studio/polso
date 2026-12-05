@@ -34,12 +34,12 @@
       "typedRoutes": false
     },
     "updates": {
-      "url": "https://u.expo.dev/PENDING-POLSO-PREVIEW-PROJECT-ID"
+      "url": "https://u.expo.dev/ad043963-e700-48ca-aa55-c7a00387571b"
     },
     "owner": "webertim",
     "extra": {
       "eas": {
-        "projectId": "PENDING-POLSO-PREVIEW-PROJECT-ID"
+        "projectId": "ad043963-e700-48ca-aa55-c7a00387571b"
       }
     }
   }

@@ -14,7 +14,7 @@ const variants = {
     name: "Polso Preview",
     slug: "polso-preview",
     bundleIdentifier: "app.polso.preview",
-    projectId: "PENDING-POLSO-PREVIEW-PROJECT-ID",
+    projectId: "ad043963-e700-48ca-aa55-c7a00387571b",
   },
   production: { name: "Polso", slug: "polso", bundleIdentifier: "app.polso.production" },
 };
