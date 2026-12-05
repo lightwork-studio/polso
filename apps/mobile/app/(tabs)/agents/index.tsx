@@ -1,6 +1,6 @@
 import * as Clipboard from "expo-clipboard";
-import { router, Stack } from "expo-router";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { router, Stack, useFocusEffect } from "expo-router";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { Alert, StyleSheet, Switch, Text, View } from "react-native";
 import { MCP_PORT } from "../../../src/mcp/access";
 import { agentAccess } from "../../../src/mcp/runtime";
@@ -27,12 +27,16 @@ export default function Agents() {
   const [tokenProblem, setTokenProblem] = useState(false);
   const [toast, showToast] = useToast();
 
-  useEffect(() => {
-    void agentAccess.loadToken().then(
-      () => setTokenProblem(false),
-      () => setTokenProblem(true),
-    );
-  }, []);
+  // Each time the tab comes into view: tabs mount at launch, which can be a background launch
+  // with the phone locked, when the Keychain refuses.
+  useFocusEffect(
+    useCallback(() => {
+      void agentAccess.loadToken().then(
+        () => setTokenProblem(false),
+        () => setTokenProblem(true),
+      );
+    }, []),
+  );
   // A token that loads later (say, on switching on) settles an earlier Keychain failure.
   useEffect(() => {
     if (token) setTokenProblem(false);

@@ -1,6 +1,9 @@
 import {
   Children,
+  cloneElement,
+  Fragment,
   isValidElement,
+  type ReactElement,
   type ReactNode,
   useCallback,
   useEffect,
@@ -18,6 +21,7 @@ import {
   useColorScheme,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Tone } from "./status";
 
 // Warm paper behind white grouped cards, ink text, and the icon's red as the one brand colour.
@@ -108,7 +112,7 @@ export function SectionFooter({ text, tone }: { text: string; tone?: "warn" }) {
 /** A white inset card; its children are rows, separated by hairlines. */
 export function Group({ children }: { children: ReactNode }) {
   const colors = useColors();
-  const rows = Children.toArray(children).filter(isValidElement);
+  const rows = flatten(children);
   return (
     <View style={[styles.group, { backgroundColor: colors.card }]}>
       {rows.map((row, index) => (
@@ -119,6 +123,17 @@ export function Group({ children }: { children: ReactNode }) {
       ))}
     </View>
   );
+}
+
+/** The rows in `children`, with fragments opened up so each row gets its separator. */
+function flatten(children: ReactNode, prefix = ""): ReactElement[] {
+  return Children.toArray(children).flatMap((child) => {
+    if (!isValidElement<{ children?: ReactNode }>(child)) return [];
+    const key = prefix + String(child.key);
+    return child.type === Fragment
+      ? flatten(child.props.children, key)
+      : [cloneElement(child, { key })];
+  });
 }
 
 export interface RowProps {
@@ -227,35 +242,6 @@ export function RowButton({
   );
 }
 
-/** A tinted text button for navigation bars. */
-export function HeaderButton({
-  label,
-  onPress,
-  disabled,
-  bold,
-}: {
-  label: string;
-  onPress: () => void;
-  disabled?: boolean;
-  bold?: boolean;
-}) {
-  const colors = useColors();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ disabled: !!disabled }}
-      disabled={disabled}
-      hitSlop={10}
-      onPress={onPress}
-      style={({ pressed }) => ({ opacity: disabled ? 0.35 : pressed ? 0.5 : 1 })}
-    >
-      <Text style={[styles.headerButton, { color: colors.brand }, bold && styles.bold]}>
-        {label}
-      </Text>
-    </Pressable>
-  );
-}
-
 /** A full-width button: filled for the main action, tinted or plain for the others. */
 export function Button({
   label,
@@ -298,6 +284,8 @@ export function Button({
 /** A short confirmation that floats above the tab bar, such as "Address copied". */
 export function useToast(): [ReactNode, (text: string) => void] {
   const colors = useColors();
+  // Clear of the floating tab bar.
+  const bottom = useSafeAreaInsets().bottom + 72;
   const [text, setText] = useState<string>();
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -307,7 +295,11 @@ export function useToast(): [ReactNode, (text: string) => void] {
     timer.current = setTimeout(() => setText(undefined), 1800);
   }, []);
   const node = text ? (
-    <View pointerEvents="none" style={styles.toastWrap} accessibilityLiveRegion="polite">
+    <View
+      pointerEvents="none"
+      style={[styles.toastWrap, { bottom }]}
+      accessibilityLiveRegion="polite"
+    >
       <Text style={[styles.toast, { backgroundColor: colors.text, color: colors.card }]}>
         {text}
       </Text>
@@ -349,8 +341,6 @@ const styles = StyleSheet.create({
   rowDetail: { fontSize: 17, textAlign: "right", flexShrink: 1, maxWidth: "60%" },
   rowButton: { fontSize: 15, fontWeight: "600" },
   dot: { width: 8, height: 8, borderRadius: 4, marginRight: 7 },
-  headerButton: { fontSize: 17 },
-  bold: { fontWeight: "600" },
   button: {
     height: 50,
     borderRadius: 13,
@@ -360,7 +350,7 @@ const styles = StyleSheet.create({
   },
   buttonLabel: { fontSize: 17, fontWeight: "600" },
   medium: { fontWeight: "500" },
-  toastWrap: { position: "absolute", left: 0, right: 0, bottom: 24, alignItems: "center" },
+  toastWrap: { position: "absolute", left: 0, right: 0, alignItems: "center" },
   toast: {
     fontSize: 15,
     fontWeight: "600",

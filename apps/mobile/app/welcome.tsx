@@ -5,6 +5,7 @@ import { Image, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { healthKit } from "../src/health/healthkit";
 import { requestReadAccess } from "../src/health/reader";
+import { welcomeSignal } from "../src/health/start";
 import { Button, useColors } from "../src/ui/theme";
 
 const FEATURES = [
@@ -35,7 +36,8 @@ export default function Welcome() {
     setProblem(undefined);
     try {
       await requestReadAccess(healthKit, HEALTH_TYPES);
-      // The Health tab checks again when it's back in front and reads what was allowed.
+      // The Health tab reads what was allowed once it's back in front.
+      welcomeSignal.answer();
       if (router.canGoBack()) router.back();
       else router.replace("/");
     } catch (error) {

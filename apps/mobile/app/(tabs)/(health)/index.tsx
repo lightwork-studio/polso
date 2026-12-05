@@ -16,7 +16,8 @@ import {
 } from "react-native";
 import { overview } from "../../../src/health/areas";
 import { healthKit } from "../../../src/health/healthkit";
-import { needsReadAccess, type Preview, readPreviews } from "../../../src/health/reader";
+import { type Preview, readPreviews } from "../../../src/health/reader";
+import { firstStep, welcomeSignal } from "../../../src/health/start";
 import { previewLabel, summarize } from "../../../src/health/summary";
 import { agentAccess } from "../../../src/mcp/runtime";
 import { syncController } from "../../../src/sync/runtime";
@@ -29,7 +30,6 @@ import {
   Dot,
   Group,
   GroupedScroll,
-  HeaderButton,
   Row,
   SectionFooter,
   SectionHeader,
@@ -77,11 +77,12 @@ export default function Health() {
   }, []);
 
   const check = useCallback(
-    () =>
+    (answered = false) =>
       run(async () => {
-        if (!healthKit.isHealthDataAvailable()) return setPhase({ name: "unsupported" });
-        if (await needsReadAccess(healthKit, HEALTH_TYPES)) {
-          // The welcome asks for access and comes back here, which checks again.
+        const step = await firstStep(healthKit, HEALTH_TYPES, answered);
+        if (step === "unsupported") return setPhase({ name: "unsupported" });
+        if (step === "welcome") {
+          // The welcome asks for access, then signals this tab to read.
           setPhase({ name: "needsAccess" });
           router.navigate("/welcome");
           return;
@@ -95,28 +96,37 @@ export default function Health() {
   // while locked) the list the person later sees.
   useEffect(() => whenActive(AppState, () => void check()), [check]);
 
-  // Back from the welcome, with the permission sheet answered.
+  // Back from the welcome, with the permission sheet answered. Focus also fires just before the
+  // welcome opens; the signal isn't set then, so nothing happens.
   const phaseName = phase.name;
   useFocusEffect(
     useCallback(() => {
-      if (phaseName === "needsAccess") void check();
+      if (phaseName === "needsAccess" && welcomeSignal.take()) void check(true);
     }, [phaseName, check]),
   );
 
-  const readAgain = () => void run(read);
+  // Reading again rebuilds the search bar empty, so the filter goes too.
+  const readAgain = () => {
+    setQuery("");
+    void run(read);
+  };
 
   return (
     <>
       <Stack.Screen
         options={{
           title: "Health data",
-          headerRight: () => (
-            <HeaderButton
-              label="Read again"
-              onPress={readAgain}
-              disabled={phase.name !== "done" && phase.name !== "failed"}
-            />
-          ),
+          unstable_headerRightItems: () => [
+            {
+              type: "button",
+              label: "Read again",
+              icon: { type: "sfSymbol", name: "arrow.clockwise" },
+              accessibilityLabel: "Read again",
+              tintColor: colors.brand,
+              disabled: phase.name !== "done" && phase.name !== "failed",
+              onPress: readAgain,
+            },
+          ],
           headerSearchBarOptions:
             phase.name === "done"
               ? {

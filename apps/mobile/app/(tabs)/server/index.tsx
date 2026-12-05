@@ -1,6 +1,6 @@
 import * as Clipboard from "expo-clipboard";
-import { router, Stack } from "expo-router";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { router, Stack, useFocusEffect } from "expo-router";
+import { useCallback, useState, useSyncExternalStore } from "react";
 import {
   // biome-ignore lint/correctness/useReactNativePlatformComponents: Polso runs on iOS only.
   ActionSheetIOS,
@@ -20,7 +20,6 @@ import {
   Dot,
   Group,
   GroupedScroll,
-  HeaderButton,
   Row,
   SectionFooter,
   SectionHeader,
@@ -28,6 +27,7 @@ import {
   useColors,
 } from "../../../src/ui/theme";
 
+const KEYCHAIN_PROBLEM = "Couldn't read the pairing from the Keychain. Unlock the phone.";
 const SERVER_GUIDE = "https://github.com/lightwork-studio/polso/tree/main/apps/server#readme";
 
 /** "homebox.example.ts.net" and "port 8460 · https" for the Server row. */
@@ -44,11 +44,15 @@ export default function Server() {
   const view = useSyncExternalStore(syncController.subscribe, syncController.getView);
   const [problem, setProblem] = useState<string>();
 
-  useEffect(() => {
-    syncController
-      .load()
-      .catch(() => setProblem("Couldn't read the pairing from the Keychain. Unlock the phone."));
-  }, []);
+  // Each time the tab comes into view, for the same reason as the Agents tab's token.
+  useFocusEffect(
+    useCallback(() => {
+      syncController.load().then(
+        () => setProblem((p) => (p === KEYCHAIN_PROBLEM ? undefined : p)),
+        () => setProblem(KEYCHAIN_PROBLEM),
+      );
+    }, []),
+  );
 
   const pasteLink = async () => {
     setProblem(undefined);
@@ -113,7 +117,7 @@ export default function Server() {
   if (!view.server) {
     return (
       <>
-        <Stack.Screen options={{ title: "Server", headerRight: undefined }} />
+        <Stack.Screen options={{ title: "Server", unstable_headerRightItems: () => [] }} />
         <GroupedScroll>
           <Text style={[styles.lede, { color: colors.muted }]}>
             Copy your Health data to a server you run, so agents can read it around the clock, even
@@ -162,13 +166,15 @@ export default function Server() {
       <Stack.Screen
         options={{
           title: "Server",
-          headerRight: () => (
-            <HeaderButton
-              label="Sync now"
-              disabled={syncing}
-              onPress={() => void syncController.syncNow()}
-            />
-          ),
+          unstable_headerRightItems: () => [
+            {
+              type: "button",
+              label: "Sync now",
+              tintColor: colors.brand,
+              disabled: syncing,
+              onPress: () => void syncController.syncNow(),
+            },
+          ],
         }}
       />
       <GroupedScroll>
@@ -178,9 +184,7 @@ export default function Server() {
             label="Server"
             right={
               <View style={styles.serverDetail}>
-                <Text style={[styles.serverName, { color: colors.text }]} numberOfLines={1}>
-                  {server.name}
-                </Text>
+                <Text style={[styles.serverName, { color: colors.text }]}>{server.name}</Text>
                 <Text style={[styles.serverSub, { color: colors.muted }]}>{server.detail}</Text>
               </View>
             }

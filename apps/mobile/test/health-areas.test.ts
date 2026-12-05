@@ -11,8 +11,14 @@ const byId = (id: string): HealthType => {
 const area = (id: string) => areaOf(byId(id));
 
 describe("Health areas", () => {
-  it("puts every catalog type in a known area", () => {
-    for (const type of HEALTH_TYPES) expect(AREA_ORDER).toContain(areaOf(type));
+  it("leaves nothing named for activity, the heart, sleep or the body in Other", () => {
+    const other = HEALTH_TYPES.filter((t) => areaOf(t) === "Other").map((t) => t.id);
+    const misplaced = other.filter((id) =>
+      /Heart(?!burn)|Sleep|StepCount|Distance|EnergyBurned|BodyMass|Height|Workout/.test(id),
+    );
+    expect(misplaced).toEqual([]);
+    // And every area gets something from the real catalog.
+    for (const area of AREA_ORDER) expect(HEALTH_TYPES.some((t) => areaOf(t) === area)).toBe(true);
   });
 
   it("sorts types by what they measure", () => {
@@ -63,17 +69,19 @@ describe("Health overview", () => {
   ]);
   const types = [steps, energy, resting, glucose, sleep, newer];
 
-  it("lists values and errors by area, with how many of each area's types have data", () => {
+  it("lists values, errors and not-previewed types by area, with how many have data", () => {
     const { sections } = overview(types, previews);
-    expect(sections.map((s) => s.area)).toEqual(["Activity", "Heart"]);
+    expect(sections.map((s) => s.area)).toEqual(["Activity", "Heart", "Other"]);
     expect(sections[0]).toMatchObject({ rows: [steps], withData: 1, requested: 2 });
     // An error isn't data, but it's shown so the person can see something went wrong.
     expect(sections[1]).toMatchObject({ rows: [resting], withData: 0, requested: 1 });
+    // Agents can read it; Polso just doesn't preview it, so it isn't "no data".
+    expect(sections[2]).toMatchObject({ rows: [glucose], withData: 0, requested: 1 });
   });
 
   it("folds types without a value together and leaves out types this iOS doesn't have", () => {
     const { sections, noData } = overview(types, previews);
-    expect(noData).toEqual([energy, glucose, sleep]);
+    expect(noData).toEqual([energy, sleep]);
     // Sleep has no row at all, so it gets no section; the newer type counts nowhere.
     expect(sections.some((s) => s.area === "Sleep")).toBe(false);
     expect(sections.flatMap((s) => s.rows)).not.toContain(newer);

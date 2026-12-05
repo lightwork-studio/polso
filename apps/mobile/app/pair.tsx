@@ -4,11 +4,12 @@ import { StyleSheet, Text, View } from "react-native";
 import { SyncError } from "../src/sync/client";
 import { hostOf, parsePairingLink } from "../src/sync/link";
 import { syncController } from "../src/sync/runtime";
+import { sheetExit } from "../src/ui/sheet";
+import { cancelItem, doneItem } from "../src/ui/stack";
 import {
   Button,
   Group,
   GroupedScroll,
-  HeaderButton,
   Row,
   SectionFooter,
   SectionHeader,
@@ -16,10 +17,11 @@ import {
   useColors,
 } from "../src/ui/theme";
 
-/** Leaves the sheet; from a cold start there's nothing under it, so it opens the tabs instead. */
 function close(to: "/" | "/server" = "/") {
-  if (router.canDismiss()) router.dismiss();
-  if (to === "/server" || !router.canGoBack()) router.navigate(to);
+  const exit = sheetExit({ canDismiss: router.canDismiss(), canGoBack: router.canGoBack() }, to);
+  if (exit.pop === "dismiss") router.dismiss();
+  if (exit.pop === "back") router.back();
+  if (exit.navigate) router.navigate(exit.navigate);
 }
 
 /**
@@ -41,13 +43,22 @@ export default function Pair() {
   }, []);
   const [step, setStep] = useState<"confirm" | "pairing" | "done">("confirm");
   const [problem, setProblem] = useState<string>();
+  // The server this sheet paired with. A second link can arrive while it's open, and the
+  // "Paired" screen must still name the server the data goes to.
+  const [paired, setPaired] = useState<string>();
+  const server = String(params.server ?? "");
+  const code = String(params.code ?? "");
+  useEffect(() => {
+    // A new link while this sheet is open starts over at the confirmation for that link.
+    if (!server && !code) return;
+    setStep((current) => (current === "pairing" ? current : "confirm"));
+    setProblem(undefined);
+  }, [server, code]);
 
   if (!link) {
     return (
       <>
-        <Stack.Screen
-          options={{ headerLeft: () => <HeaderButton label="Cancel" onPress={() => close()} /> }}
-        />
+        <Stack.Screen options={{ unstable_headerLeftItems: () => [cancelItem(() => close())] }} />
         <GroupedScroll>
           <View style={styles.hero}>
             <Text style={[styles.heroTitle, { color: colors.text }]}>Link not usable</Text>
@@ -63,13 +74,13 @@ export default function Pair() {
 
   const url = new URL(link.server);
 
-  if (step === "done") {
+  if (step === "done" && paired) {
     return (
       <>
         <Stack.Screen
           options={{
-            headerLeft: () => null,
-            headerRight: () => <HeaderButton label="Done" bold onPress={() => close()} />,
+            unstable_headerLeftItems: () => [],
+            unstable_headerRightItems: () => [doneItem(() => close())],
           }}
         />
         <GroupedScroll>
@@ -79,8 +90,8 @@ export default function Pair() {
             </View>
             <Text style={[styles.heroTitle, { color: colors.text }]}>Paired</Text>
             <Text style={[styles.heroText, { color: colors.muted }]}>
-              Polso now sends your Health data to {url.hostname}. The first sync has started and
-              takes a few minutes; you can follow it on the Server tab.
+              Polso now sends your Health data to {new URL(paired).hostname}. The first sync has
+              started and takes a few minutes; you can follow it on the Server tab.
             </Text>
           </View>
           <SectionHeader title="From now on" />
@@ -103,9 +114,13 @@ export default function Pair() {
   const pair = () => {
     setStep("pairing");
     setProblem(undefined);
-    syncController.pair(link).then(
+    const pairing = link;
+    syncController.pair(pairing).then(
       // The first sync runs on; the Server tab shows how far it got.
-      () => setStep("done"),
+      () => {
+        setPaired(pairing.server);
+        setStep("done");
+      },
       (error: unknown) => {
         setStep("confirm");
         setProblem(
@@ -119,10 +134,10 @@ export default function Pair() {
     <>
       <Stack.Screen
         options={{
-          headerLeft: () => (
-            <HeaderButton label="Cancel" onPress={() => close()} disabled={step === "pairing"} />
-          ),
-          headerRight: () => null,
+          unstable_headerLeftItems: () => [cancelItem(() => close(), step === "pairing")],
+          unstable_headerRightItems: () => [],
+          // Swiping the sheet away mustn't hide a pairing still in flight or its error.
+          gestureEnabled: step !== "pairing",
         }}
       />
       <GroupedScroll>

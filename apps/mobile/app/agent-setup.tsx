@@ -5,11 +5,11 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { agentAccess } from "../src/mcp/runtime";
 import { claudeCodeCommand, endpointUrl, jsonConfig } from "../src/mcp/setup";
 import { useAddress } from "../src/ui/address";
+import { doneItem } from "../src/ui/stack";
 import {
   Button,
   Group,
   GroupedScroll,
-  HeaderButton,
   Row,
   SectionFooter,
   SectionHeader,
@@ -30,15 +30,10 @@ export default function AgentSetup() {
   const token = state.token;
   const [toast, showToast] = useToast();
 
-  const text =
-    url && token
-      ? tab === "claude"
-        ? claudeCodeCommand(url, token)
-        : jsonConfig(url, token)
-      : undefined;
+  const build = tab === "claude" ? claudeCodeCommand : jsonConfig;
+  const text = url && token ? build(url, token) : undefined;
   // Shown with the token shortened; the copy has it whole.
-  const shown =
-    text && token ? text.replace(token, `${token.slice(0, 6)}…${token.slice(-4)}`) : undefined;
+  const shown = url && token ? build(url, `${token.slice(0, 6)}…${token.slice(-4)}`) : undefined;
   const what = tab === "claude" ? "Command" : "Config";
 
   const copy = () => {
@@ -53,7 +48,7 @@ export default function AgentSetup() {
     <>
       <Stack.Screen
         options={{
-          headerRight: () => <HeaderButton label="Done" bold onPress={() => router.back()} />,
+          unstable_headerRightItems: () => [doneItem(() => router.back())],
         }}
       />
       <GroupedScroll>

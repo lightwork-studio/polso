@@ -41,7 +41,7 @@ export function areaOf(type: HealthType): HealthArea {
 
 export interface AreaSection {
   readonly area: HealthArea;
-  /** Types with something to show: a value, or an error reading it. */
+  /** Types with something to show: a value, an error, or "Access requested" for kinds Polso reads for agents but doesn't preview. */
   readonly rows: readonly HealthType[];
   /** How many of the area's requested types have a value. */
   readonly withData: number;
@@ -51,7 +51,7 @@ export interface AreaSection {
 export interface HealthOverview {
   readonly sections: readonly AreaSection[];
   /**
-   * Requested types without a value. HealthKit doesn't say whether nothing was recorded or
+   * Requested types with nothing recorded that Polso can see. HealthKit doesn't say whether nothing was recorded or
    * access is off, so they're shown together.
    */
   readonly noData: readonly HealthType[];
@@ -75,8 +75,8 @@ export function overview(
     byArea.set(area, entry);
     entry.requested++;
     if (preview.status === "value") entry.withData++;
-    if (preview.status === "value" || preview.status === "error") entry.rows.push(type);
-    else noData.push(type);
+    if (preview.status === "empty") noData.push(type);
+    else entry.rows.push(type);
   }
   const sections = AREA_ORDER.flatMap((area) => {
     const entry = byArea.get(area);

@@ -17,9 +17,20 @@ export function TabStack() {
         headerLargeTitleStyle: { color: colors.text },
         headerTintColor: colors.brand,
         headerBlurEffect: "systemChromeMaterial",
-        headerLeft: () => <Mark />,
+        // A custom view gets a glass capsule on iOS 26 unless it asks not to.
+        unstable_headerLeftItems: () => [
+          { type: "custom", element: <Mark />, hidesSharedBackground: true },
+        ],
         contentStyle: { backgroundColor: colors.background },
       }}
     />
   );
 }
+
+/** The system Cancel button for a sheet's navigation bar. */
+export const cancelItem = (onPress: () => void, disabled = false) =>
+  ({ type: "button", label: "Cancel", onPress, disabled }) as const;
+
+/** The system Done button for a sheet's navigation bar. */
+export const doneItem = (onPress: () => void) =>
+  ({ type: "button", label: "Done", variant: "done", onPress }) as const;
