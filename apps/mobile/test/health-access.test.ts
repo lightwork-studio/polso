@@ -75,7 +75,7 @@ describe("app source", () => {
   const files = ["app", "src", "../../packages"].flatMap((dir) => sourceFiles(join(appDir, dir)));
   // Static and dynamic imports and requires of the library or any of its subpaths.
   const importsLibrary =
-    /(?:\bfrom|\bimport|\brequire)\s*\(?\s*["']@(?:kingstinct\/react-native-healthkit|react-native-healthkit\/)/;
+    /(?:\bfrom|\bimport|\brequire)\s*\(?\s*["'`]@(?:kingstinct\/react-native-healthkit|react-native-healthkit\/)/;
 
   it("talks to HealthKit only through src/health/healthkit.ts", () => {
     const importers = files
@@ -140,7 +140,7 @@ describe("app source", () => {
       expect(imports).toContain(call);
       expect(outside).not.toContain(call);
       // Not renamed on import, and used once, inside healthKitWake (wherever code is added).
-      expect(imports).not.toMatch(new RegExp(`\b${call}s+as\b`));
+      expect(imports).not.toMatch(new RegExp(`\\b${call}\\s+as\\b`));
       const uses = adapter.slice(imports.length).split(call).length - 1;
       expect(uses).toBe(1);
       expect(adapter.indexOf(call, imports.length)).toBeGreaterThan(wake);
