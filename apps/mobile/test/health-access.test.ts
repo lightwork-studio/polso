@@ -48,7 +48,9 @@ describe.each(["development", "preview", "production"])(
       expect(ios.infoPlist.NSHealthShareUsageDescription).toEqual(expect.any(String));
       // The library fills in "<app> wants to update your health data" when the option isn't a
       // string, which would contradict Polso's promise.
-      expect(ios.infoPlist.NSHealthUpdateUsageDescription).toMatch(/^Polso never writes to Health\./);
+      expect(ios.infoPlist.NSHealthUpdateUsageDescription).toMatch(
+        /^Polso never writes to Health\./,
+      );
       expect(ios.infoPlist).not.toHaveProperty(
         "NSHealthClinicalHealthRecordsShareUsageDescription",
       );
@@ -70,9 +72,7 @@ function sourceFiles(dir: string): string[] {
 
 describe("app source", () => {
   // The app's own code and the workspace packages it bundles.
-  const files = ["app", "src", "../../packages"].flatMap((dir) =>
-    sourceFiles(join(appDir, dir)),
-  );
+  const files = ["app", "src", "../../packages"].flatMap((dir) => sourceFiles(join(appDir, dir)));
   // Static and dynamic imports and requires of the library or any of its subpaths.
   const importsLibrary =
     /(?:\bfrom|\bimport|\brequire)\s*\(?\s*["']@(?:kingstinct\/react-native-healthkit|react-native-healthkit\/)/;
@@ -96,11 +96,9 @@ describe("app source", () => {
     const adapter = readFileSync(join(appDir, "src/health/healthkit.ts"), "utf8");
     // One named import: no default or namespace import, which would reach every call.
     expect(adapter.split("@kingstinct/react-native-healthkit").length - 1).toBe(1);
-    const block = adapter.match(
-      /^import \{([^}]*)\} from "@kingstinct\/react-native-healthkit";/m,
-    );
+    const block = adapter.match(/^import \{([^}]*)\} from "@kingstinct\/react-native-healthkit";/m);
     if (!block) throw new Error("no named import of the library");
-    const values = block[1]
+    const values = (block[1] ?? "")
       .split(",")
       .map((name) => name.trim())
       .filter((name) => name !== "" && !name.startsWith("type "));
