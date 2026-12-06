@@ -1,4 +1,4 @@
-// Polso reads Health data and never writes it, and it wakes in the background only to sync with
+// Polso reads Health data and never writes it or asks to, and it wakes in the background only to sync with
 // the person's server. These tests guard those promises in the native config and in the source.
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
@@ -41,9 +41,12 @@ describe.each(["development", "preview", "production"])(
       });
     });
 
-    it("explains reading and has no write permission text", () => {
+    // App Store Connect refuses an upload whose binary can reach HealthKit's write calls (the
+    // library links them) unless the write purpose text is present, so it is there and says
+    // Polso never writes. No write access is ever requested: see "app source" below.
+    it("explains reading, has the write text Apple requires, and no clinical records", () => {
       expect(ios.infoPlist.NSHealthShareUsageDescription).toEqual(expect.any(String));
-      expect(ios.infoPlist).not.toHaveProperty("NSHealthUpdateUsageDescription");
+      expect(ios.infoPlist.NSHealthUpdateUsageDescription).toEqual(expect.any(String));
       expect(ios.infoPlist).not.toHaveProperty(
         "NSHealthClinicalHealthRecordsShareUsageDescription",
       );
