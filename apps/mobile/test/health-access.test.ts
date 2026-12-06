@@ -34,7 +34,7 @@ describe.each(["development", "preview", "production"])(
   (variant) => {
     const ios = introspect(variant);
 
-    it("has HealthKit and its background delivery, and no clinical records", () => {
+    it("has HealthKit and its background delivery, and nothing else", () => {
       expect(ios.entitlements).toEqual({
         "com.apple.developer.healthkit": true,
         "com.apple.developer.healthkit.background-delivery": true,
@@ -46,7 +46,9 @@ describe.each(["development", "preview", "production"])(
     // Polso never writes. No write access is ever requested: see "app source" below.
     it("explains reading, has the write text Apple requires, and no clinical records", () => {
       expect(ios.infoPlist.NSHealthShareUsageDescription).toEqual(expect.any(String));
-      expect(ios.infoPlist.NSHealthUpdateUsageDescription).toEqual(expect.any(String));
+      // The library fills in "<app> wants to update your health data" when the option isn't a
+      // string, which would contradict Polso's promise.
+      expect(ios.infoPlist.NSHealthUpdateUsageDescription).toMatch(/^Polso never writes to Health\./);
       expect(ios.infoPlist).not.toHaveProperty(
         "NSHealthClinicalHealthRecordsShareUsageDescription",
       );
@@ -59,13 +61,18 @@ describe.each(["development", "preview", "production"])(
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) return sourceFiles(path);
-    return /\.(ts|tsx|js|jsx|mts)$/.test(entry.name) ? [path] : [];
+    if (entry.isDirectory()) {
+      return entry.name === "node_modules" || entry.name === "dist" ? [] : sourceFiles(path);
+    }
+    return /\.[cm]?[jt]sx?$/.test(entry.name) ? [path] : [];
   });
 }
 
 describe("app source", () => {
-  const files = ["app", "src"].flatMap((dir) => sourceFiles(join(appDir, dir)));
+  // The app's own code and the workspace packages it bundles.
+  const files = ["app", "src", "../../packages"].flatMap((dir) =>
+    sourceFiles(join(appDir, dir)),
+  );
   // Static and dynamic imports and requires of the library or any of its subpaths.
   const importsLibrary =
     /(?:\bfrom|\bimport|\brequire)\s*\(?\s*["']@(?:kingstinct\/react-native-healthkit|react-native-healthkit\/)/;
@@ -83,6 +90,35 @@ describe("app source", () => {
     // deletion.
     expect(adapter).not.toMatch(/\b(save\w*|delete(?!d(Samples)?\b)\w*)\b/);
     expect(adapter).not.toMatch(/\btoShare\b/);
+  });
+
+  it("imports only reading calls from HealthKit and asks only to read", () => {
+    const adapter = readFileSync(join(appDir, "src/health/healthkit.ts"), "utf8");
+    // One named import: no default or namespace import, which would reach every call.
+    expect(adapter.split("@kingstinct/react-native-healthkit").length - 1).toBe(1);
+    const block = adapter.match(
+      /^import \{([^}]*)\} from "@kingstinct\/react-native-healthkit";/m,
+    );
+    if (!block) throw new Error("no named import of the library");
+    const values = block[1]
+      .split(",")
+      .map((name) => name.trim())
+      .filter((name) => name !== "" && !name.startsWith("type "));
+    // Readers, enums of values HealthKit reports, the read request and the sync wake (pinned
+    // below). Anything else fails, such as useHealthkitAuthorization, which can ask to write.
+    const allowed = new RegExp(
+      "^((get|query|is|are)[A-Z]\\w*|AuthorizationRequestStatus|BiologicalSex|BloodType|" +
+        "FitzpatrickSkinType|UpdateFrequency|WheelchairUse|WorkoutActivityType|" +
+        "requestAuthorization|configureBackgroundTypes|clearBackgroundTypes|" +
+        "disableAllBackgroundDelivery|subscribeToChanges)$",
+    );
+    expect(values.filter((name) => !allowed.test(name))).toEqual([]);
+    // Each authorization call appears once after the import, with read types only.
+    const body = adapter.slice(adapter.indexOf(block[0]) + block[0].length);
+    for (const call of ["requestAuthorization", "getRequestStatusForAuthorization"]) {
+      expect(body.split(new RegExp(`\\b${call}\\b`)).length - 1).toBe(1);
+      expect(body).toContain(`${call}({ toRead: asIds(ids) })`);
+    }
   });
 
   it("wakes in the background only through the library's managed watch, for sync", () => {
