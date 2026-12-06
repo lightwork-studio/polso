@@ -1,4 +1,4 @@
-// Polso reads Health data and never writes it, and it wakes in the background only to sync with
+// Polso reads Health data and never writes it or asks to, and it wakes in the background only to sync with
 // the person's server. These tests guard those promises in the native config and in the source.
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
@@ -34,16 +34,23 @@ describe.each(["development", "preview", "production"])(
   (variant) => {
     const ios = introspect(variant);
 
-    it("has HealthKit and its background delivery, and no clinical records", () => {
+    it("has HealthKit and its background delivery, and nothing else", () => {
       expect(ios.entitlements).toEqual({
         "com.apple.developer.healthkit": true,
         "com.apple.developer.healthkit.background-delivery": true,
       });
     });
 
-    it("explains reading and has no write permission text", () => {
+    // App Store Connect refuses an upload whose binary can reach HealthKit's write calls (the
+    // library links them) unless the write purpose text is present, so it is there and says
+    // Polso never writes. No write access is ever requested: see "app source" below.
+    it("explains reading, has the write text Apple requires, and no clinical records", () => {
       expect(ios.infoPlist.NSHealthShareUsageDescription).toEqual(expect.any(String));
-      expect(ios.infoPlist).not.toHaveProperty("NSHealthUpdateUsageDescription");
+      // The library fills in "<app> wants to update your health data" when the option isn't a
+      // string, which would contradict Polso's promise.
+      expect(ios.infoPlist.NSHealthUpdateUsageDescription).toMatch(
+        /^Polso never writes to Health\./,
+      );
       expect(ios.infoPlist).not.toHaveProperty(
         "NSHealthClinicalHealthRecordsShareUsageDescription",
       );
@@ -56,16 +63,19 @@ describe.each(["development", "preview", "production"])(
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) return sourceFiles(path);
-    return /\.(ts|tsx|js|jsx|mts)$/.test(entry.name) ? [path] : [];
+    if (entry.isDirectory()) {
+      return entry.name === "node_modules" || entry.name === "dist" ? [] : sourceFiles(path);
+    }
+    return /\.[cm]?[jt]sx?$/.test(entry.name) ? [path] : [];
   });
 }
 
 describe("app source", () => {
-  const files = ["app", "src"].flatMap((dir) => sourceFiles(join(appDir, dir)));
+  // The app's own code and the workspace packages it bundles.
+  const files = ["app", "src", "../../packages"].flatMap((dir) => sourceFiles(join(appDir, dir)));
   // Static and dynamic imports and requires of the library or any of its subpaths.
   const importsLibrary =
-    /(?:\bfrom|\bimport|\brequire)\s*\(?\s*["']@(?:kingstinct\/react-native-healthkit|react-native-healthkit\/)/;
+    /(?:\bfrom|\bimport|\brequire)\s*\(?\s*["'`]@(?:kingstinct\/react-native-healthkit|react-native-healthkit\/)/;
 
   it("talks to HealthKit only through src/health/healthkit.ts", () => {
     const importers = files
@@ -80,6 +90,33 @@ describe("app source", () => {
     // deletion.
     expect(adapter).not.toMatch(/\b(save\w*|delete(?!d(Samples)?\b)\w*)\b/);
     expect(adapter).not.toMatch(/\btoShare\b/);
+  });
+
+  it("imports only reading calls from HealthKit and asks only to read", () => {
+    const adapter = readFileSync(join(appDir, "src/health/healthkit.ts"), "utf8");
+    // One named import: no default or namespace import, which would reach every call.
+    expect(adapter.split("@kingstinct/react-native-healthkit").length - 1).toBe(1);
+    const block = adapter.match(/^import \{([^}]*)\} from "@kingstinct\/react-native-healthkit";/m);
+    if (!block) throw new Error("no named import of the library");
+    const values = (block[1] ?? "")
+      .split(",")
+      .map((name) => name.trim())
+      .filter((name) => name !== "" && !name.startsWith("type "));
+    // Readers, enums of values HealthKit reports, the read request and the sync wake (pinned
+    // below). Anything else fails, such as useHealthkitAuthorization, which can ask to write.
+    const allowed = new RegExp(
+      "^((get|query|is|are)[A-Z]\\w*|AuthorizationRequestStatus|BiologicalSex|BloodType|" +
+        "FitzpatrickSkinType|UpdateFrequency|WheelchairUse|WorkoutActivityType|" +
+        "requestAuthorization|configureBackgroundTypes|clearBackgroundTypes|" +
+        "disableAllBackgroundDelivery|subscribeToChanges)$",
+    );
+    expect(values.filter((name) => !allowed.test(name))).toEqual([]);
+    // Each authorization call appears once after the import, with read types only.
+    const body = adapter.slice(adapter.indexOf(block[0]) + block[0].length);
+    for (const call of ["requestAuthorization", "getRequestStatusForAuthorization"]) {
+      expect(body.split(new RegExp(`\\b${call}\\b`)).length - 1).toBe(1);
+      expect(body).toContain(`${call}({ toRead: asIds(ids) })`);
+    }
   });
 
   it("wakes in the background only through the library's managed watch, for sync", () => {
@@ -103,7 +140,7 @@ describe("app source", () => {
       expect(imports).toContain(call);
       expect(outside).not.toContain(call);
       // Not renamed on import, and used once, inside healthKitWake (wherever code is added).
-      expect(imports).not.toMatch(new RegExp(`\b${call}s+as\b`));
+      expect(imports).not.toMatch(new RegExp(`\\b${call}\\s+as\\b`));
       const uses = adapter.slice(imports.length).split(call).length - 1;
       expect(uses).toBe(1);
       expect(adapter.indexOf(call, imports.length)).toBeGreaterThan(wake);

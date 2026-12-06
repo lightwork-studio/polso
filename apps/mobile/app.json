@@ -25,7 +25,7 @@
         "@kingstinct/react-native-healthkit",
         {
           "NSHealthShareUsageDescription": "Polso reads the Health data you choose so your AI agents can answer questions about it.",
-          "NSHealthUpdateUsageDescription": false,
+          "NSHealthUpdateUsageDescription": "Polso never writes to Health. It only reads the data you choose.",
           "background": true
         }
       ]
