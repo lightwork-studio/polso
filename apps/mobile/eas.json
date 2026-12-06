@@ -8,19 +8,35 @@
       "environment": "development",
       "developmentClient": true,
       "distribution": "internal",
-      "env": { "POLSO_APP_VARIANT": "development" }
+      "env": {
+        "POLSO_APP_VARIANT": "development"
+      }
     },
     "preview": {
       "environment": "preview",
+      "channel": "preflight",
       "distribution": "store",
       "autoIncrement": true,
-      "env": { "POLSO_APP_VARIANT": "preview" }
+      "env": {
+        "POLSO_APP_VARIANT": "preview"
+      }
     },
     "production": {
       "environment": "production",
       "distribution": "store",
       "autoIncrement": true,
-      "env": { "POLSO_APP_VARIANT": "production" }
+      "env": {
+        "POLSO_APP_VARIANT": "production"
+      }
+    }
+  },
+  "submit": {
+    "preview": {
+      "ios": {
+        "ascAppId": "6843500117",
+        "appleTeamId": "5YW2PK657P",
+        "groups": ["Preflight"]
+      }
     }
   }
 }
