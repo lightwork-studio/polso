@@ -67,6 +67,17 @@ it("loads nothing from other sites, as the privacy policy says", async () => {
   expect(await readFile(join(output, "style.css"), "utf8")).not.toMatch(/url\(|@import/);
 });
 
+it("keeps every email address out of Cloudflare's email obfuscation, which adds a script", async () => {
+  const output = await build();
+  for (const page of pages) {
+    const html = await readFile(join(output, page), "utf8");
+    const outside = html.replace(/<!--email_off-->[\s\S]*?<!--\/email_off-->/g, "");
+    expect(outside, `${page} has an address Cloudflare would rewrite`).not.toMatch(
+      /[\w.+-]+@[\w-]+\.\w/,
+    );
+  }
+});
+
 it("names each page's own address as canonical", async () => {
   const output = await build();
   for (const page of pages) {
