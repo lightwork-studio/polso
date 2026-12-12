@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="description" content="What data Polso handles, where it goes and what you can do about it." />
+    <title>Privacy policy · Polso</title>
+    <link rel="canonical" href="https://polso.timweb.app/privacy" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="nav shell">
+      <a class="brand" href="./index.html" aria-label="Polso home">
+        <img src="./icon.svg" width="34" height="34" alt="" />
+        <span>Polso</span>
+      </a>
+      <nav class="nav-links" aria-label="Pages">
+        <a href="./privacy.html" aria-current="page">Privacy</a>
+        <a href="./support.html">Support</a>
+        <a href="./impressum.html">Legal notice</a>
+      </nav>
+    </header>
+
+    <main id="main" class="shell" tabindex="-1">
+      <p class="kicker">Last updated 13 December 2026</p>
+      <h1>Privacy policy</h1>
+      <p class="lede">
+        This policy covers the Polso app for iPhone, its test build Polso Preview, and this website.
+        It explains what data Polso handles, where it goes, and what you can do about it.
+      </p>
+
+      <section aria-labelledby="short">
+        <h2 id="short">In short</h2>
+        <ul>
+          <li>Polso reads the Apple Health data you allow and never writes to or deletes from Health.</li>
+          <li>Your Health data goes only where you send it: to AI agents you give your token to, and to a server you pair Polso with. I never receive it.</li>
+          <li>Polso has no account, no ads, no analytics and no tracking. Your Health data is never sold, used for advertising or shared for marketing.</li>
+          <li>Polso talks to services I use only to check for app updates, and that sends no Health data.</li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="controller">
+        <h2 id="controller">Who is responsible</h2>
+        <p>Polso and this website are provided by:</p>
+        <address>
+          Tim Weber<br />
+          Bleichstraße 32<br />
+          76593 Gernsbach<br />
+          Germany<br />
+          Email: <a href="mailto:support@timweb.app">support@timweb.app</a>
+        </address>
+        <p>
+          Polso is an independent project run by one person, so “I” in this policy means me. I am the
+          controller under the EU General Data Protection Regulation (GDPR) for the data I receive,
+          described below under App updates, Apple, This website and Email. I don’t receive your
+          Health data, so I’m not the controller of it: you decide where it goes. I am not required to
+          appoint a data protection officer.
+        </p>
+      </section>
+
+      <section aria-labelledby="health">
+        <h2 id="health">Your Health data on your iPhone</h2>
+        <p>
+          Polso asks iOS for permission to read Apple Health data, type by type, and you choose what it
+          may read. It never asks to write. Polso reads from Health when it needs to answer an agent or
+          sync, and keeps no copy of your Health data of its own on the phone. You can change what Polso
+          may read at any time in Settings, under Privacy &amp; Security, Health, Polso.
+        </p>
+        <p>
+          On the phone Polso keeps what it needs to work: the agent access token, the address of a
+          server you paired with and this phone’s token for it (in the iPhone’s Keychain, never
+          restored to another device), each Health type’s sync position, and its settings. These are
+          part of your iPhone’s backups as iOS allows.
+        </p>
+      </section>
+
+      <section aria-labelledby="agents">
+        <h2 id="agents">Agent access on your iPhone</h2>
+        <p>
+          When you switch on agent access, Polso answers requests from AI agents and other tools on
+          your network while it’s open and in front, and only requests that carry your token. It sends
+          them the Health data they ask for. Polso uses iOS’s local network permission for this.
+          Requests travel over your network unencrypted, which the app explains when you turn it on.
+        </p>
+        <p>
+          The agent you give your token to, and the company behind it, such as the provider of an AI
+          assistant, are responsible for what they do with the data under their own terms and privacy
+          policy. Many assistants send what they read to their provider’s servers.
+        </p>
+      </section>
+
+      <section aria-labelledby="server">
+        <h2 id="server">Your own server</h2>
+        <p>
+          If you pair Polso with a Polso server, Polso sends that server a copy of the Health data it
+          can read: records, workouts, daily statistics, profile values such as blood type, and your
+          time zone. It sends it over HTTPS, when you open Polso and in the background when Health has
+          new data. Polso pairs only after you confirm the server’s name.
+        </p>
+        <p>
+          The server is software you or someone you choose runs. I don’t operate a Polso server and
+          receive nothing from yours. Whoever runs the server is responsible for the copy it keeps and
+          for the agents they let read it.
+        </p>
+      </section>
+
+      <section aria-labelledby="updates">
+        <h2 id="updates">App updates</h2>
+        <p>
+          Polso receives fixes as over-the-air updates through Expo’s update service,
+          <strong>EAS Update</strong>. When Polso checks for an update, it sends Expo the build and
+          update version, a random identifier for this installation of Polso and, if an update failed
+          to start, the IDs of failed updates and the last error that stopped Polso from launching.
+          Expo also sees your IP address. Expo uses this to deliver the right update and count
+          installations and failed launches. It contains no Health data and nothing that identifies
+          you. Expo keeps the error text for 3 days. I use this to deliver working updates, which is my
+          legitimate interest (Art. 6 (1) (f) GDPR).
+        </p>
+      </section>
+
+      <section aria-labelledby="apple">
+        <h2 id="apple">Apple</h2>
+        <p>
+          Apple distributes Polso through the App Store and its test build Polso Preview through
+          TestFlight, as its own controller under Apple’s privacy policy. If you agreed in your
+          iPhone’s settings to share analytics with app developers, Apple gives me crash reports and
+          aggregated usage statistics without your identity. TestFlight shows me testers’ feedback and
+          the email address they were invited with.
+        </p>
+      </section>
+
+      <section aria-labelledby="website">
+        <h2 id="website">This website</h2>
+        <p>
+          This website is hosted on <strong>Cloudflare Pages</strong>. When you visit, Cloudflare
+          processes your IP address and request details to deliver the pages and protect them against
+          attacks. The site sets no cookies, loads nothing from other sites and uses no analytics. The
+          legal basis is my legitimate interest in running a secure website (Art. 6 (1) (f) GDPR).
+        </p>
+      </section>
+
+      <section aria-labelledby="email">
+        <h2 id="email">Email</h2>
+        <p>
+          If you email me, I use your address and message to answer you (Art. 6 (1) (b) or (f) GDPR).
+          Mail to this address passes through Hostinger’s mail servers to a Microsoft Outlook.com
+          mailbox. I delete the messages once your request is settled, unless I have to keep them for
+          longer by law.
+        </p>
+      </section>
+
+      <section aria-labelledby="recipients">
+        <h2 id="recipients">Service providers and transfers outside the EU</h2>
+        <p>
+          Cloudflare, Expo and Hostinger process data on my behalf under data processing agreements.
+          Apple and Microsoft provide their services as their own controllers. None of them receives
+          your Health data from Polso.
+        </p>
+        <dl class="providers">
+          <div>
+            <dt>Cloudflare</dt>
+            <dd>Cloudflare, Inc., USA. This website.</dd>
+          </div>
+          <div>
+            <dt>Expo</dt>
+            <dd>650 Industries, Inc. (Expo), USA. App updates.</dd>
+          </div>
+          <div>
+            <dt>Hostinger</dt>
+            <dd>Hostinger International Ltd., Cyprus. Receives and forwards email to the support address.</dd>
+          </div>
+          <div>
+            <dt>Microsoft</dt>
+            <dd>Microsoft Ireland Operations Ltd., Ireland, and Microsoft Corporation, USA. Email mailbox (Outlook.com).</dd>
+          </div>
+          <div>
+            <dt>Apple</dt>
+            <dd>Apple Distribution International Ltd., Ireland, and Apple Inc., USA, as their own controller. App Store and TestFlight.</dd>
+          </div>
+        </dl>
+        <p>
+          Cloudflare, Expo and Microsoft are certified under the EU-U.S. Data Privacy Framework.
+          Transfers to them rely on the European Commission’s adequacy decision for that framework
+          (Art. 45 GDPR) and, where their agreements include them, the EU standard contractual clauses
+          (Art. 46 (2) (c) GDPR).
+        </p>
+      </section>
+
+      <section aria-labelledby="retention">
+        <h2 id="retention">How long data is kept, and deleting it</h2>
+        <ul>
+          <li><strong>On your iPhone</strong>, Polso’s tokens, server address and settings stay until you unpair, make a new token or delete the app.</li>
+          <li><strong>Your server’s copy</strong> stays until you erase it: choose Erase its copy and unpair in Polso, or run <code>polso-server admin erase --yes</code> on the server.</li>
+          <li><strong>Expo</strong> keeps update request records to count installations and failed launches of each update, and deletes the error text after 3 days.</li>
+          <li><strong>Email</strong> is deleted once your request is settled.</li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="rights">
+        <h2 id="rights">Your rights</h2>
+        <p>
+          For the data I process, the GDPR gives you the right to get a copy and information about it
+          (Art. 15), to have it corrected (Art. 16) or deleted (Art. 17), to restrict processing (Art.
+          18), and to object to processing based on legitimate interests (Art. 21). Email me to use any
+          of these rights.
+        </p>
+        <p>
+          You can also complain to a data protection supervisory authority, in particular in the EU
+          country where you live or work or where you think the GDPR was infringed. The authority
+          responsible for me is
+          <a href="https://www.baden-wuerttemberg.datenschutz.de/">Der Landesbeauftragte für den
+          Datenschutz und die Informationsfreiheit Baden-Württemberg</a>, Lautenschlagerstraße 20,
+          70173 Stuttgart, Germany.
+        </p>
+      </section>
+
+      <section aria-labelledby="other">
+        <h2 id="other">Other things to know</h2>
+        <ul>
+          <li>Polso makes no automated decisions about you and builds no profiles.</li>
+          <li>Polso isn’t meant for children under 16.</li>
+          <li>If Polso starts handling data differently, I’ll update this policy and its date before the version that does.</li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="foot shell">
+      <span>Polso · Apple Health for your AI agents</span>
+      <nav class="foot-links" aria-label="Legal pages">
+        <a href="./privacy.html">Privacy</a>
+        <a href="./support.html">Support</a>
+        <a href="./impressum.html">Legal notice</a>
+        <a href="https://github.com/lightwork-studio/polso/tree/main">Source</a>
+      </nav>
+    </footer>
+  </body>
+</html>

@@ -1,0 +1,11 @@
+{
+  "name": "@polso/site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mts"
+  },
+  "devDependencies": {
+    "wrangler": "4.158.0"
+  }
+}
