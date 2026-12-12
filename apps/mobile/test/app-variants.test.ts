@@ -36,24 +36,33 @@ it("builds the Dev app on its own EAS project and leaves the others unlinked", (
   expect(app.owner).toBeUndefined();
   expect(app.extra?.eas).toBeUndefined();
   expect(app.updates).toEqual({ enabled: false });
+  expect(app.updates.codeSigningCertificate).toBeUndefined();
 });
 
 it("takes updates only from the variant's own EAS project", () => {
   const projects = ["development", "preview"].map((variant) => {
     vi.stubEnv("POLSO_APP_VARIANT", variant);
     const app = resolveApp();
-    expect(app.updates).toEqual({ url: `https://u.expo.dev/${app.extra.eas.projectId}` });
+    expect(app.updates.url).toBe(`https://u.expo.dev/${app.extra.eas.projectId}`);
     return app.extra.eas.projectId;
   });
   // A TestFlight build on Dev's project would take Dev's updates, or none.
   expect(new Set(projects).size).toBe(2);
-  // Other update settings in app.json reach every variant; only the project link is per variant.
+  // Other update settings in app.json reach every variant; only the project link is per variant,
+  // and only a linked variant that isn't the dev client checks update signatures.
   const withSettings = { ...base, updates: { ...base.updates, checkAutomatically: "ON_LOAD" } };
-  vi.stubEnv("POLSO_APP_VARIANT", "production");
-  expect(resolve({ config: withSettings }).updates).toEqual({
-    checkAutomatically: "ON_LOAD",
-    enabled: false,
+  const { url: _url, ...signedSettings } = withSettings.updates;
+  const { codeSigningCertificate: _c, codeSigningMetadata: _m, ...unsigned } = signedSettings;
+  const updates = (variant: string) => {
+    vi.stubEnv("POLSO_APP_VARIANT", variant);
+    return resolve({ config: withSettings }).updates;
+  };
+  expect(updates("production")).toEqual({ ...unsigned, enabled: false });
+  expect(updates("development")).toEqual({
+    ...unsigned,
+    url: "https://u.expo.dev/e700bfb2-1592-4d37-a382-6055bff6b4b7",
   });
+  expect(updates("preview")).toEqual({ ...signedSettings, url: base.updates.url });
 });
 
 it("gives each variant its own bundle ID so they install side by side", () => {

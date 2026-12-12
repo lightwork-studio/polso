@@ -48,13 +48,40 @@ reachable. Polso Preview runs on its own: the **Preflight** workflow ships every
 
 It runs only in `lightwork-studio/polso`, only for CI runs of pushes to `main`, and only while
 `POLSO_PREFLIGHT_ENABLED` is `true` in the `polso-preflight` environment, which holds the
-Expo token and the App Store Connect key. `scripts/preflight.sh` does the work, and
+Expo token, the App Store Connect key and the update signing key. `scripts/preflight.sh` does the work, and
 `scripts/preflight-config.mts` refuses to ship until the app is linked to its EAS project, its
 App Store Connect record and a TestFlight group. To stop shipping, set the switch to `false`. To
 roll back an update, republish the previous one with `eas update:republish`.
 
 Polso Preview has its own bundle ID, so it asks for Health access again and pairs with your
 server separately from Polso Dev.
+
+### Signed updates
+
+Every variant that takes over-the-air updates, Polso Preview today, embeds the code-signing
+certificate in [`certs/certificate.pem`](certs/certificate.pem) and runs only updates signed with
+its private key ([expo-updates code signing](https://docs.expo.dev/eas-update/code-signing/)). An
+update anyone else publishes to its channel, even with the project's Expo token, is rejected and
+the app keeps the update it has. Polso Dev is left out: a dev client runs whatever JavaScript it is
+pointed at, so signing can't protect it, and its dev server would need the private key.
+
+- **The key** is one RSA key pair for all variants. Its private key is the
+  `EXPO_UPDATES_SIGNING_KEY_BASE64` secret (base64 of the PEM file, on one line) of each GitHub
+  environment that publishes updates, today `polso-preflight`. Only the workflow steps that run
+  `scripts/preflight.sh` get it. The script takes it out of the environment, refuses to start
+  when it is missing or doesn't match the certificate (`scripts/signing-key.mts`), and writes it
+  to a file outside the project only while `eas update` runs with `--private-key-path`. It is
+  never committed; a new environment that publishes updates, such as a production release,
+  gets the same secret from the infrastructure that manages its environments.
+- **The checks:** `scripts/preflight-config.mts` and a test refuse a variant that takes updates
+  without a valid certificate, and `eas update` refuses to publish for a certificate without a key.
+- **Builds made before the certificate** run unsigned updates for their own runtime version. The
+  certificate changed that version, so the first preflight run with it makes a new build; testers
+  should install it.
+- **Rotating the key** needs a new certificate (`pnpm exec expo-updates codesigning:generate`),
+  a new `keyid` in `app.json`, which also changes the runtime version so preflight builds
+  again, and the new private key in each environment. Installed builds take only updates signed
+  with the key they were built with. The certificate expires in December 2036.
 
 ## Health access
 

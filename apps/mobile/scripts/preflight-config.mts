@@ -1,18 +1,27 @@
 // Checks that Polso Preview is set up to ship through preflight before scripts/preflight.sh
-// builds, submits or publishes anything: the app is linked to its EAS project and takes updates
-// from it, the build profile uses the preflight channel, and the submission names the App Store
-// Connect record and an internal TestFlight group. Run: `node scripts/preflight-config.mts`.
+// builds, submits or publishes anything: the app is linked to its EAS project and takes only
+// updates signed with its certificate, the build profile uses the preflight channel, and the
+// submission names the App Store Connect record and an internal TestFlight group.
+// Run: `node scripts/preflight-config.mts`.
+import { X509Certificate } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 export const CHANNEL = "preflight";
+// expo-updates verifies update signatures with this algorithm only.
+export const SIGNING_ALGORITHM = "rsa-v1_5-sha256";
 
 interface AppConfig {
   owner?: string;
   runtimeVersion?: string | { policy?: string };
   ios?: { bundleIdentifier?: string };
-  updates?: { enabled?: boolean; url?: string };
+  updates?: {
+    enabled?: boolean;
+    url?: string;
+    codeSigningCertificate?: string;
+    codeSigningMetadata?: { keyid?: string; alg?: string };
+  };
   extra?: { eas?: { projectId?: string } };
 }
 
@@ -22,6 +31,48 @@ interface EasJson {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const APP_ROOT = new URL("../", import.meta.url);
+
+/**
+ * Whether an app that takes updates embeds a code-signing certificate expo-updates can check them
+ * with: without one it runs any update published to its channel. Empty when it does. The
+ * certificate path is read relative to `root`, the app's directory, as Expo reads it.
+ */
+export function updateSigningProblems(
+  app: AppConfig,
+  root: URL = APP_ROOT,
+  now: Date = new Date(),
+): string[] {
+  const path = app.updates?.codeSigningCertificate;
+  const metadata = app.updates?.codeSigningMetadata;
+  const problems: string[] = [];
+  if (!path) {
+    problems.push(
+      `${app.ios?.bundleIdentifier} takes updates but has no code-signing certificate.`,
+    );
+  } else {
+    let certificate: X509Certificate | undefined;
+    try {
+      certificate = new X509Certificate(readFileSync(new URL(path, root)));
+    } catch {
+      problems.push(`The code-signing certificate ${path} is missing or not a certificate.`);
+    }
+    if (certificate) {
+      if (certificate.publicKey.asymmetricKeyType !== "rsa") {
+        problems.push(`The code-signing certificate ${path} doesn't hold an RSA key.`);
+      }
+      if (!(new Date(certificate.validFrom) <= now && now < new Date(certificate.validTo))) {
+        problems.push(
+          `The code-signing certificate ${path} isn't valid now (${certificate.validTo}).`,
+        );
+      }
+    }
+  }
+  if (metadata?.alg !== SIGNING_ALGORITHM || !metadata.keyid) {
+    problems.push(`The code-signing metadata must name a keyid and alg ${SIGNING_ALGORITHM}.`);
+  }
+  return problems;
+}
 
 /** What stops Polso Preview from shipping through preflight; empty when nothing does. */
 export function preflightProblems(app: AppConfig, eas: EasJson): string[] {
@@ -34,6 +85,8 @@ export function preflightProblems(app: AppConfig, eas: EasJson): string[] {
     app.updates?.url !== `https://u.expo.dev/${projectId}`
   ) {
     problems.push("The preview app doesn't take updates from its own EAS project.");
+  } else {
+    problems.push(...updateSigningProblems(app));
   }
   // preflight.sh looks builds up by fingerprint, which is the runtime version only under this policy.
   const runtime = app.runtimeVersion;

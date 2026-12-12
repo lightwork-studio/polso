@@ -10,7 +10,11 @@ const ready = () => ({
     owner: "webertim",
     runtimeVersion: { policy: "fingerprint" } as string | { policy?: string },
     ios: { bundleIdentifier: "app.polso.preview" },
-    updates: { url: `https://u.expo.dev/${projectId}` },
+    updates: {
+      url: `https://u.expo.dev/${projectId}`,
+      codeSigningCertificate: "./certs/certificate.pem",
+      codeSigningMetadata: { keyid: "main", alg: "rsa-v1_5-sha256" },
+    },
     extra: { eas: { projectId } },
   },
   eas: {
@@ -46,6 +50,15 @@ it("refuses a build whose updates would come from elsewhere or not at all", () =
   expect(preflightProblems(other.app, other.eas)).toHaveLength(1);
 });
 
+it("refuses a preview that would run updates nobody signed", () => {
+  const { app, eas } = ready();
+  const { codeSigningCertificate: _certificate, ...unsigned } = app.updates;
+  app.updates = unsigned as typeof app.updates;
+  expect(preflightProblems(app, eas)).toEqual([
+    "app.polso.preview takes updates but has no code-signing certificate.",
+  ]);
+});
+
 it("refuses a runtime version that isn't the fingerprint builds are looked up by", () => {
   for (const runtimeVersion of ["0.1.0", { policy: "appVersion" }]) {
     const { app, eas } = ready();
@@ -79,6 +92,7 @@ it("names only scripts that exist in the preflight script", () => {
   const script = readFileSync(new URL("../scripts/preflight.sh", import.meta.url), "utf8");
   const referenced = [...script.matchAll(/\bscripts\/[\w.-]+/g)].map((match) => match[0]);
   expect(referenced).toContain("scripts/preflight-config.mts");
+  expect(referenced).toContain("scripts/signing-key.mts");
   for (const path of referenced) {
     expect(existsSync(new URL(`../${path}`, import.meta.url)), path).toBe(true);
   }
