@@ -2,6 +2,10 @@
 // so each installs side by side on one phone with its own Health permissions and data.
 // Each variant builds on EAS under its own project once it has one; forks set their own. A linked
 // variant takes over-the-air updates from its project; the build profile picks the channel.
+// Every linked variant except the dev client embeds the code-signing certificate in app.json and
+// runs only updates signed with its private key (see README.md, "Signed updates"). A dev client
+// loads whatever JavaScript it is pointed at, so signing can't protect it, and with a certificate
+// its dev server would have to sign every bundle with the private key.
 const EXPO_OWNER = "webertim";
 const variants = {
   development: {
@@ -9,6 +13,7 @@ const variants = {
     slug: "polso-dev",
     bundleIdentifier: "app.polso.dev",
     projectId: "e700bfb2-1592-4d37-a382-6055bff6b4b7",
+    developmentClient: true,
   },
   preview: {
     name: "Polso Preview",
@@ -25,11 +30,18 @@ module.exports = ({ config }) => {
     throw new Error(`Unknown Polso app variant: ${variant}`);
   }
 
-  const { bundleIdentifier, projectId, ...app } = variants[variant];
+  const { bundleIdentifier, projectId, developmentClient, ...app } = variants[variant];
   // app.json links the preview to its project. Drop that link, so a variant only ever carries its
   // own project, or none.
   const { owner: _owner, updates: baseUpdates, extra: baseExtra, ...shared } = config;
-  const { enabled: _enabled, url: _url, ...updateSettings } = baseUpdates ?? {};
+  const {
+    enabled: _enabled,
+    url: _url,
+    codeSigningCertificate,
+    codeSigningMetadata,
+    ...updateSettings
+  } = baseUpdates ?? {};
+  const signing = developmentClient ? {} : { codeSigningCertificate, codeSigningMetadata };
   const { projectId: _linked, ...eas } = baseExtra?.eas ?? {};
   const extra = { ...baseExtra, eas: { ...eas, ...(projectId && { projectId }) } };
   if (Object.keys(extra.eas).length === 0) delete extra.eas;
@@ -39,7 +51,7 @@ module.exports = ({ config }) => {
     scheme: app.slug,
     ios: { ...config.ios, bundleIdentifier },
     updates: projectId
-      ? { ...updateSettings, url: `https://u.expo.dev/${projectId}` }
+      ? { ...updateSettings, url: `https://u.expo.dev/${projectId}`, ...signing }
       : { ...updateSettings, enabled: false },
     ...(projectId && { owner: EXPO_OWNER }),
     ...(Object.keys(extra).length > 0 && { extra }),

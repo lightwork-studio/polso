@@ -15,6 +15,10 @@
 # run here gets them, and the key is written to a file outside the project only for the upload.
 # That keeps it from being captured by accident, not from a hostile dependency: the build runs on
 # the same runner as the same user, with EXPO_TOKEN and the signing certificate it needs anyway.
+# Every run also needs EXPO_UPDATES_SIGNING_KEY_BASE64, the private key for the code-signing
+# certificate the app embeds (base64 of its PEM file), and stops without it, because any run may
+# publish an update. It is taken out of the environment with the others and written to a file
+# outside the project only while `eas update` runs; the bundler that command starts can read it.
 # Set FORCE_BUILD=true to build even when a compatible build exists. Set PREFLIGHT_SHA to the
 # commit being shipped; when it is no longer the tip of main, nothing ships.
 set -euo pipefail
@@ -24,7 +28,8 @@ cd "$(dirname "$0")/.."
 asc_key="${ASC_API_KEY_P8:-}"
 asc_key_id="${ASC_API_KEY_ID:-}"
 asc_issuer_id="${ASC_API_ISSUER_ID:-}"
-unset ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID
+signing_key="${EXPO_UPDATES_SIGNING_KEY_BASE64:-}"
+unset ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID EXPO_UPDATES_SIGNING_KEY_BASE64
 
 # The lockfile pins eas-cli and everything it loads, since it runs with the release credentials.
 eas() { pnpm exec eas "$@"; }
@@ -45,6 +50,13 @@ fi
 
 # The project and App Store record are set when Polso Preview gets them; refuse placeholders.
 node scripts/preflight-config.mts
+# The app takes only signed updates, and eas update won't publish without the key. Check it now, so
+# a missing or wrong key stops the run before anything ships rather than after a build.
+if [ -z "$signing_key" ]; then
+  echo "EXPO_UPDATES_SIGNING_KEY_BASE64 is not set; updates can't be signed." >&2
+  exit 1
+fi
+printf '%s' "$signing_key" | node scripts/signing-key.mts
 
 commit="$(git rev-parse --short HEAD)"
 message="$commit $(git log -1 --format=%s)"
@@ -99,8 +111,13 @@ report() {
 
 if [ "$usable_builds" -gt 0 ]; then
   echo "A build for this runtime exists; publishing an update."
+  key_dir="$(mktemp -d)"
+  trap 'rm -rf "$key_dir"' EXIT
+  printf '%s' "$signing_key" | node scripts/signing-key.mts "$key_dir/private-key.pem"
+  # With a key path, eas update also refuses an app config that has no certificate.
   eas update --channel preflight --platform ios --environment preview \
-    --message "$message" --non-interactive
+    --message "$message" --private-key-path "$key_dir/private-key.pem" --non-interactive
+  rm -rf "$key_dir"
   report "Commit $commit published as an update on preflight."
   exit 0
 fi
