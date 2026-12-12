@@ -82,6 +82,13 @@ jobs:
                 echo "::error::Release tags look like server-v1.2.3."
                 exit 1
               fi
+              # :latest stays on the highest version, whatever order tags are pushed in.
+              newest="$(git tag --list 'server-v*' --merged origin/main --sort=-v:refname | head -1)"
+              if [ "$newest" = "$GITHUB_REF_NAME" ]; then
+                echo "latest=true" >> "$GITHUB_OUTPUT"
+              else
+                echo "::notice::$newest is newer than $GITHUB_REF_NAME, so :latest stays."
+              fi
               ;;
           esac
           echo "publish=true" >> "$GITHUB_OUTPUT"
@@ -97,7 +104,7 @@ jobs:
             type=raw,value=main,enable=${{ github.ref == 'refs/heads/main' }}
             type=sha,format=long,enable=${{ github.ref == 'refs/heads/main' }}
             type=match,pattern=^server-v(\d+\.\d+\.\d+)$,group=1
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/server-v') }}
+            type=raw,value=latest,enable=${{ steps.revision.outputs.latest == 'true' }}
           # The repository's own metadata would replace the Dockerfile's title and licenses.
           labels: |
             org.opencontainers.image.title=Polso server

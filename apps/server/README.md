@@ -183,7 +183,7 @@ the repository root.
 
 ### With Node
 
-`pnpm --filter @polso/server bundle` builds one file, `dist/polso-server.mjs`, that runs with
+After `pnpm install --frozen-lockfile`, `pnpm --filter @polso/server bundle` builds one file, `dist/polso-server.mjs`, that runs with
 Node 22.18 or later and nothing else:
 
 ```sh

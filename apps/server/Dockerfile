@@ -19,7 +19,7 @@ COPY apps/server ./apps/server
 # Only the server's own dependencies, and no install scripts.
 RUN pnpm install --frozen-lockfile --ignore-scripts --filter @polso/server \
   && pnpm --filter @polso/server bundle \
-  && mkdir -m 0700 /data
+  && mkdir /data
 
 FROM ${NODE_IMAGE}
 LABEL org.opencontainers.image.title="Polso server" \
@@ -30,7 +30,8 @@ COPY --from=build --chmod=0755 /src/apps/server/dist/polso-server.mjs /usr/local
 # The server is AGPL-3.0-only; the bundled shared package (packages/mcp) is MPL-2.0.
 COPY LICENSE.md /usr/share/doc/polso-server/
 COPY LICENSES/AGPL-3.0-only.txt LICENSES/MPL-2.0.txt /usr/share/doc/polso-server/LICENSES/
-# The data directory belongs to the image's unprivileged node user. A named volume mounted here
+# The data directory belongs to the image's unprivileged node user, and the server makes it private
+# (0700) when it starts. A named volume mounted here
 # takes that owner; a host directory needs it too (uid 1000).
 COPY --from=build --chown=node:node /data /data
 # SQLite spills big sorts and index builds (a migration, say) to temporary files. Keep them on the
