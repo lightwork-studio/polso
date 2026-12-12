@@ -525,6 +525,22 @@ describe("time zone changes", () => {
     expect(health.statsCalls).toEqual([[STEPS.id, "sum", "2026-11-18", "2026-11-29"]]);
   });
 
+  it("resends later when the clock moved on before the zone's name did", async () => {
+    health.add(STEPS, [sample(1, STEPS, "2026-11-20")]);
+    await engine().run();
+    // Date already has Tokyo's offset, Intl still names Berlin, and a record comes in.
+    health.clockZone = "Asia/Tokyo";
+    health.add(STEPS, [sample(2, STEPS, "2026-11-26")]);
+    await engine().run();
+    expect(store.state.statsZone).toBe("");
+    // Back home before the name ever changed: the days sent in Tokyo's offset are replaced.
+    health.clockZone = undefined;
+    health.statsCalls = [];
+    await engine().run();
+    expect(store.state.statsZone).toBe("Europe/Berlin");
+    expect(health.statsCalls).toEqual([[STEPS.id, "sum", "2026-11-18", "2026-11-29"]]);
+  });
+
   it("resends later when the first run's clock lagged behind the zone's name", async () => {
     health.add(STEPS, [sample(1, STEPS, "2026-11-20")]);
     // A first sync whose days are still Berlin's while Intl already names Tokyo.

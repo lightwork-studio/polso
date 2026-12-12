@@ -3,18 +3,27 @@
  * reads the zone's name from Intl and local days from Date, and after the phone's zone changes
  * the two might not update together. Comparing the wall time to the minute catches any offset
  * difference, since zones differ by at least 15 minutes. When Intl can't answer, or answers
- * wrongly for UTC, this says yes, as sync assumed before it checked.
+ * wrongly for zones whose offsets are known (a 12-hour clock, a zone option it ignores), this
+ * says yes, as sync assumed before it checked.
  */
 export function clockInZone(zone: string, date: Date): boolean {
-  const utc = wallTime("UTC", date);
-  const expected = [
-    date.getUTCFullYear(),
-    date.getUTCMonth() + 1,
-    date.getUTCDate(),
-    date.getUTCHours(),
-    date.getUTCMinutes(),
-  ];
-  if (!utc || !same(utc, expected)) return true;
+  // Two zones with known offsets first: UTC, and Tokyo (UTC+9, no daylight saving).
+  for (const [known, hours] of [
+    ["UTC", 0],
+    ["Asia/Tokyo", 9],
+  ] as const) {
+    const shifted = new Date(date.getTime() + hours * 3_600_000);
+    const wall = wallTime(known, date);
+    if (!wall) return true;
+    const expected = [
+      shifted.getUTCFullYear(),
+      shifted.getUTCMonth() + 1,
+      shifted.getUTCDate(),
+      shifted.getUTCHours(),
+      shifted.getUTCMinutes(),
+    ];
+    if (!same(wall, expected)) return true;
+  }
   const wall = wallTime(zone, date);
   if (!wall) return true;
   return same(wall, [

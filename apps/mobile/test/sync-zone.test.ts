@@ -55,4 +55,23 @@ describe("clock and zone", () => {
     expect(clockInZone("Europe/Berlin", new Date("2026-11-27T14:30:00.000Z"))).toBe(true);
     expect(clockInZone("Asia/Tokyo", new Date("2026-11-27T14:30:00.000Z"))).toBe(true);
   });
+
+  it("assumes agreement when Intl ignores the zone it's given", () => {
+    setClock("Europe/Berlin");
+    const formatToParts = Intl.DateTimeFormat.prototype.formatToParts;
+    const utc = new Intl.DateTimeFormat("en-US", {
+      timeZone: "UTC",
+      hourCycle: "h23",
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "numeric",
+    });
+    // An Intl that formats every zone as UTC.
+    vi.spyOn(Intl.DateTimeFormat.prototype, "formatToParts").mockImplementation((date) =>
+      formatToParts.call(utc, date),
+    );
+    expect(clockInZone("Asia/Tokyo", new Date("2026-11-27T14:30:00.000Z"))).toBe(true);
+  });
 });
