@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+# Releases Polso, the App Store app, for the App Store workflow (.github/workflows/app-store.yml).
+#
+#   release-store.sh vX.Y.Z build   Builds the tag's commit on this macOS runner (`eas build
+#                                   --local`), uploads it to App Store Connect, and records it on
+#                                   EAS under its fingerprint, the runtime version updates name.
+#   release-store.sh vX.Y.Z ota     Publishes the checked-out commit, a fix on top of the release
+#                                   App Review approved, as a signed update on the production
+#                                   channel, for the store builds with the same native layer.
+#
+# Run it from a checkout of the commit to release: the tag's own commit for a build, a later
+# commit of main for an update. POLSO_STORE_TAG_COMMIT, when set, is the tag's commit as the
+# workflow verified it; a tag that moved since stops the run.
+#
+# Needs EXPO_TOKEN. A build also needs the App Store key: ASC_API_KEY_P8 (the key file's
+# contents), ASC_API_KEY_ID and ASC_API_ISSUER_ID. An update needs EXPO_UPDATES_SIGNING_KEY_BASE64,
+# the private key for the code-signing certificate the app embeds (base64 of its PEM file), and
+# POLSO_APPROVED_STORE_TAG, the release App Review approved. The keys are taken out of the
+# environment first, so no command run here gets them, and each is written to a file outside the
+# project only for the command that needs it. As in preflight.sh, that keeps them from being
+# captured by accident, not from a hostile dependency.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+asc_key="${ASC_API_KEY_P8:-}"
+asc_key_id="${ASC_API_KEY_ID:-}"
+asc_issuer_id="${ASC_API_ISSUER_ID:-}"
+signing_key="${EXPO_UPDATES_SIGNING_KEY_BASE64:-}"
+unset ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID EXPO_UPDATES_SIGNING_KEY_BASE64
+
+tag="${1:-}"
+mode="${2:-}"
+if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+  echo "Expected a vMAJOR.MINOR.PATCH release tag, not '$tag'." >&2
+  exit 1
+fi
+if [ "$mode" != build ] && [ "$mode" != ota ]; then
+  echo "Expected build or ota, not '$mode'." >&2
+  exit 1
+fi
+
+# The lockfile pins eas-cli and everything it loads, since it runs with the release credentials.
+eas() { pnpm exec eas "$@"; }
+
+report() {
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    printf '%s\n' "$1" >> "$GITHUB_STEP_SUMMARY"
+  fi
+}
+
+# Only main's history ships: a build is the tag's own commit, an update builds on the tag.
+if ! tag_commit="$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}")"; then
+  echo "There is no release tag $tag." >&2
+  exit 1
+fi
+if [ -n "${POLSO_STORE_TAG_COMMIT:-}" ] && [ "$tag_commit" != "$POLSO_STORE_TAG_COMMIT" ]; then
+  echo "The release tag $tag moved after the workflow verified it." >&2
+  exit 1
+fi
+commit="$(git rev-parse HEAD)"
+if ! git merge-base --is-ancestor "$tag_commit" "$commit" ||
+  ! git merge-base --is-ancestor "$commit" refs/remotes/origin/main ||
+  { [ "$mode" = build ] && [ "$commit" != "$tag_commit" ]; }; then
+  echo "A release must be a commit of main: a build the tag's own, an update one after it." >&2
+  exit 1
+fi
+# Store builds take an update for their runtime, whichever release they are. Only the release App
+# Review approved may get fixes, so an update never ships code App Review hasn't seen the base of.
+if [ "$mode" = ota ] && [ "$tag" != "${POLSO_APPROVED_STORE_TAG:-}" ]; then
+  echo "Updates go only to the approved release (POLSO_APPROVED_STORE_TAG is '${POLSO_APPROVED_STORE_TAG:-}'), not $tag." >&2
+  exit 1
+fi
+
+# The project and App Store record are set when Polso gets them; refuse placeholders.
+node scripts/release-config.mts
+
+if [ "$mode" = ota ]; then
+  # Store builds take only signed updates, and eas update won't publish without the key. Check it
+  # before anything else runs.
+  if [ -z "$signing_key" ]; then
+    echo "EXPO_UPDATES_SIGNING_KEY_BASE64 is not set; updates can't be signed." >&2
+    exit 1
+  fi
+  printf '%s' "$signing_key" | node scripts/signing-key.mts
+else
+  : "${asc_key:?A build needs ASC_API_KEY_P8}"
+  : "${asc_key_id:?A build needs ASC_API_KEY_ID}"
+  : "${asc_issuer_id:?A build needs ASC_API_ISSUER_ID}"
+fi
+
+# A build and the updates it takes must be bundled with the same settings, which come from this
+# commit's eas.json. Only app settings may come from there: this job holds the release
+# credentials, which eas.json must not replace. Read first, so a broken eas.json stops the run.
+build_env="$(node -e '
+  for (const [key, value] of Object.entries(require("./eas.json").build.production.env ?? {})) {
+    if (!/^(POLSO_APP_VARIANT|EXPO_PUBLIC_[A-Z0-9_]+)$/.test(key) || /[\r\n]/.test(String(value))) {
+      console.error("eas.json sets " + key + " for production, which the release does not take from it.");
+      process.exit(1);
+    }
+    if (key === "POLSO_APP_VARIANT" && value !== "production") {
+      console.error("eas.json sets POLSO_APP_VARIANT for production to " + value + ".");
+      process.exit(1);
+    }
+    console.log(key + "=" + value);
+  }')"
+while IFS= read -r line; do
+  if [ -n "$line" ]; then export "$line"; fi
+done <<<"$build_env"
+export POLSO_APP_VARIANT=production
+export POLSO_STORE_VERSION="${tag#v}"
+
+runtime="$(eas env:exec production \
+  'EXPO_NO_DOTENV=1 pnpm exec expo-updates runtimeversion:resolve --platform ios --workflow managed' \
+  --non-interactive |
+  node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).runtimeVersion??""))')"
+if [ -z "$runtime" ]; then
+  echo "Could not resolve the iOS runtime version." >&2
+  exit 1
+fi
+short="$(git rev-parse --short HEAD)"
+echo "Release $tag, commit $short, mode $mode, iOS runtime version $runtime"
+
+# Finished store builds recorded under this runtime. Release builds are made on a runner and
+# recorded after App Store Connect has them (`eas upload` below), with only their fingerprint,
+# which is the runtime version.
+recorded_builds() {
+  eas build:list --platform ios --fingerprint-hash "$runtime" --limit 50 --json --non-interactive |
+    node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{
+      console.log(JSON.parse(s||"[]").filter(b=>b.status==="FINISHED"&&!b.isForIosSimulator).length)})'
+}
+
+if [ "$mode" = ota ]; then
+  if [ "$(recorded_builds)" -eq 0 ]; then
+    echo "No App Store build has runtime $runtime: this commit changes the native layer, which needs a new release." >&2
+    exit 1
+  fi
+  key_dir="$(mktemp -d)"
+  trap 'rm -rf "$key_dir"' EXIT
+  printf '%s' "$signing_key" | node scripts/signing-key.mts "$key_dir/private-key.pem"
+  eas update --channel production --platform ios --environment production \
+    --message "$tag $short $(git log -1 --format=%s)" \
+    --private-key-path "$key_dir/private-key.pem" --non-interactive
+  report "Commit $short published to $tag's store builds as an update on production."
+  exit 0
+fi
+
+if [ "${CI:-}" != "true" ]; then
+  echo "App Store builds run from the App Store workflow only." >&2
+  exit 1
+fi
+
+echo "Building $tag here and uploading it to App Store Connect."
+# The submission key is added to eas.json for this run only.
+backup="$(mktemp)"
+work="$(mktemp -d)"
+ipa="$work/Polso.ipa"
+cp eas.json "$backup"
+trap 'cp "$backup" eas.json; rm -rf "$backup" "$work"' EXIT
+eas build --platform ios --profile production --local --non-interactive --output "$ipa"
+key="$work/asc-api-key.p8"
+(umask 077 && printf '%s\n' "$asc_key" > "$key")
+KEY_PATH="$key" KEY_ID="$asc_key_id" ISSUER_ID="$asc_issuer_id" node -e '
+  const fs = require("fs");
+  const config = JSON.parse(fs.readFileSync("eas.json", "utf8"));
+  config.submit.production.ios = {
+    ...config.submit.production.ios,
+    ascApiKeyPath: process.env.KEY_PATH,
+    ascApiKeyId: process.env.KEY_ID,
+    ascApiKeyIssuerId: process.env.ISSUER_ID,
+  };
+  fs.writeFileSync("eas.json", JSON.stringify(config, null, 2) + "\n");
+'
+eas submit --platform ios --profile production --path "$ipa" --non-interactive
+# Recorded only once App Store Connect has it, under the fingerprint built into the app, so fixes
+# for this runtime can find it. If EAS doesn't list the record, fail now: no fix could ship.
+eas upload --platform ios --build-path "$ipa" --non-interactive
+if [ "$(recorded_builds)" -eq 0 ]; then
+  echo "App Store Connect has the build, but EAS lists no build for runtime $runtime." >&2
+  exit 1
+fi
+report "$tag ($short) built and uploaded to App Store Connect, runtime $runtime. Submit it for review there."

@@ -21,8 +21,14 @@ const variants = {
     bundleIdentifier: "app.polso.preview",
     projectId: "ad043963-e700-48ca-aa55-c7a00387571b",
   },
+  // The App Store app. Its project (`polso`) is made by the infrastructure that manages Polso's
+  // EAS projects; until its ID is set here, the App Store app takes no updates and
+  // scripts/release-config.mts refuses to release it.
   production: { name: "Polso", slug: "polso", bundleIdentifier: "app.polso.production" },
 };
+// The App Store version comes from the release tag (scripts/release-store.sh), so each release
+// gets the version App Store Connect expects without a commit. Other builds keep app.json's.
+const STORE_VERSION = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 
 module.exports = ({ config }) => {
   const variant = process.env.POLSO_APP_VARIANT ?? "development";
@@ -31,6 +37,13 @@ module.exports = ({ config }) => {
   }
 
   const { bundleIdentifier, projectId, developmentClient, ...app } = variants[variant];
+  const storeVersion = process.env.POLSO_STORE_VERSION;
+  if (storeVersion !== undefined && storeVersion !== "") {
+    if (variant !== "production" || !STORE_VERSION.test(storeVersion)) {
+      throw new Error(`POLSO_STORE_VERSION=${storeVersion} is for App Store builds, as X.Y.Z.`);
+    }
+    app.version = storeVersion;
+  }
   // app.json links the preview to its project. Drop that link, so a variant only ever carries its
   // own project, or none.
   const { owner: _owner, updates: baseUpdates, extra: baseExtra, ...shared } = config;

@@ -1,0 +1,89 @@
+import { readFileSync } from "node:fs";
+import { expect, it } from "vitest";
+
+const read = (name: string) =>
+  readFileSync(new URL(`../../../.github/workflows/${name}`, import.meta.url), "utf8");
+const workflow = read("app-store.yml");
+
+/** The workflow's jobs by name: the text under `jobs:`, split at two-space keys. */
+function jobs(text: string): Record<string, string> {
+  const body = text.slice(text.indexOf("\njobs:\n"));
+  return Object.fromEntries(
+    body
+      .split(/\n(?= {2}[\w-]+:\n)/)
+      .slice(1)
+      .map((job) => [job.trim().split(":")[0], job]),
+  );
+}
+/** A job's steps: list items under `steps:`, six spaces in. */
+const steps = (job: string) =>
+  job
+    .slice(job.indexOf("    steps:"))
+    .split(/\n(?= {6}- )/)
+    .slice(1);
+
+it("starts a release only from this repository's main, for tags pushed here", () => {
+  const { verify } = jobs(workflow);
+  // workflow_run and dispatch runs use main's workflow whatever started them, and forks can't
+  // push tags here, so these conditions, not the environment's branch rule, keep forks out.
+  expect(verify).toContain("github.repository == 'lightwork-studio/polso'");
+  expect(verify).toContain("github.ref == 'refs/heads/main'");
+  expect(verify).toContain(
+    "github.event.workflow_run.head_repository.full_name == github.repository",
+  );
+  expect(verify).toContain("github.event.workflow_run.event == 'push'");
+  expect(verify).toContain("github.event.workflow_run.conclusion == 'success'");
+  // The tag's workflow runs no code and holds nothing.
+  const tag = read("app-store-tag.yml");
+  expect(tag).toMatch(/^permissions: \{\}$/m);
+  expect(tag).not.toContain("secrets.");
+  expect(tag).not.toContain("uses:");
+});
+
+it("checks that a release names a merged, checked commit of main before any job holds a key", () => {
+  const all = jobs(workflow);
+  expect(all.verify).not.toContain("environment:");
+  expect(all.verify).not.toContain("secrets.");
+  expect(all.verify).toContain("repos/$REPO/commits/$revision/pulls");
+  expect(all.verify).toContain("actions/workflows/ci.yml/runs?head_sha=$revision&event=push");
+  for (const name of ["build", "update"]) {
+    expect(all[name], name).toContain("needs: verify");
+    expect(all[name], name).toContain("environment: app-store");
+  }
+  // Each job checks out exactly the revision verify approved.
+  expect(all.build).toMatch(/ref: \$\{\{ needs\.verify\.outputs\.tag_commit \}\}/);
+  expect(all.update).toMatch(/ref: \$\{\{ needs\.verify\.outputs\.commit \}\}/);
+});
+
+it("hands the release credentials only to the steps that check or use them", () => {
+  const all = jobs(workflow);
+  const holders = Object.entries(all).flatMap(([name, job]) =>
+    steps(job)
+      .filter((step) => step.includes("secrets."))
+      .map((step) => ({ name, step })),
+  );
+  expect(holders.map(({ name }) => name)).toEqual(["build", "build", "update", "update"]);
+  for (const { step } of holders) {
+    expect(step).toMatch(
+      /name: Check for the release credentials|run: \.\/scripts\/release-store\.sh "\$RELEASE_TAG" (build|ota)$/m,
+    );
+    expect(step).toContain("if: steps.enabled.outputs.on == 'true'");
+  }
+  // Only a build uploads, so only it gets the App Store key; only a fix gets the signing key.
+  expect(all.update).not.toContain("ASC_API_KEY");
+  expect(all.build).not.toContain("EXPO_UPDATES_SIGNING_KEY_BASE64");
+  // No checkout leaves a token behind for the steps that run dependencies.
+  for (const job of Object.values(all)) {
+    for (const checkout of job.split("actions/checkout@").slice(1)) {
+      expect(checkout.split(/\n {6}- /)[0]).toContain("persist-credentials: false");
+    }
+  }
+});
+
+it("ships nothing while the switch is off, even after approval", () => {
+  for (const name of ["build", "update"]) {
+    const [first, ...rest] = steps(jobs(workflow)[name] ?? "");
+    expect(first, name).toMatch(/ENABLED: \$\{\{ vars\.POLSO_APP_STORE_ENABLED \}\}/);
+    for (const step of rest) expect(step, name).toContain("if: steps.enabled.outputs.on == 'true'");
+  }
+});

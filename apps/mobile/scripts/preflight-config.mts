@@ -12,7 +12,7 @@ export const CHANNEL = "preflight";
 // expo-updates verifies update signatures with this algorithm only.
 export const SIGNING_ALGORITHM = "rsa-v1_5-sha256";
 
-interface AppConfig {
+export interface AppConfig {
   owner?: string;
   runtimeVersion?: string | { policy?: string };
   ios?: { bundleIdentifier?: string };
@@ -25,7 +25,7 @@ interface AppConfig {
   extra?: { eas?: { projectId?: string } };
 }
 
-interface EasJson {
+export interface EasJson {
   build?: Record<string, { channel?: string; env?: Record<string, string> }>;
   submit?: Record<string, { ios?: { ascAppId?: string; groups?: string[] } }>;
 }
@@ -113,14 +113,14 @@ export function preflightProblems(app: AppConfig, eas: EasJson): string[] {
   return problems;
 }
 
-/** The committed configuration, resolved as EAS resolves it for the preview profile. */
-export function committedConfig(): { app: AppConfig; eas: EasJson } {
+/** The committed configuration, resolved as EAS resolves it for a build profile (preview unless named). */
+export function committedConfig(profile = "preview"): { app: AppConfig; eas: EasJson } {
   const root = new URL("../", import.meta.url);
   const read = (file: string) => JSON.parse(readFileSync(new URL(file, root), "utf8"));
   const eas: EasJson = read("eas.json");
   const resolve = createRequire(import.meta.url)("../app.config.js");
   const previous = process.env.POLSO_APP_VARIANT;
-  process.env.POLSO_APP_VARIANT = eas.build?.preview?.env?.POLSO_APP_VARIANT ?? "";
+  process.env.POLSO_APP_VARIANT = eas.build?.[profile]?.env?.POLSO_APP_VARIANT ?? "";
   try {
     return { app: resolve({ config: read("app.json").expo }), eas };
   } finally {

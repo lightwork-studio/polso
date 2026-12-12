@@ -19,8 +19,9 @@ and bundle exports are ignored by Git.
 installed on one phone, each with its own Health permissions.
 
 Polso Dev (`@webertim/polso-dev`) and Polso Preview (`@webertim/polso-preview`) are linked to
-EAS projects. EAS builds of the App Store app stop at project linking until it gets a project of
-its own. A linked variant takes over-the-air updates from its own project only.
+EAS projects. The App Store app gets its own, `@webertim/polso`; until its ID is set in
+`app.config.js`, EAS builds of it stop at project linking and it takes no updates. A linked
+variant takes over-the-air updates from its own project only.
 
 | App           | iOS bundle ID          | `POLSO_APP_VARIANT`     |
 | ------------- | ---------------------- | ----------------------- |
@@ -67,8 +68,9 @@ pointed at, so signing can't protect it, and its dev server would need the priva
 
 - **The key** is one RSA key pair for all variants. Its private key is the
   `EXPO_UPDATES_SIGNING_KEY_BASE64` secret (base64 of the PEM file, on one line) of each GitHub
-  environment that publishes updates, today `polso-preflight`. Only the workflow steps that run
-  `scripts/preflight.sh` get it. The script takes it out of the environment, refuses to start
+  environment that publishes updates: `polso-preflight`, and `app-store` for fixes to the App
+  Store app. Only the workflow steps that run `scripts/preflight.sh` or `scripts/release-store.sh`
+  get it. The script takes it out of the environment, refuses to start
   when it is missing or doesn't match the certificate (`scripts/signing-key.mts`), and writes it
   to a file outside the project only while `eas update` runs with `--private-key-path`. It is
   never committed; a new environment that publishes updates, such as a production release,
@@ -82,6 +84,31 @@ pointed at, so signing can't protect it, and its dev server would need the priva
   a new `keyid` in `app.json`, which also changes the runtime version so preflight builds
   again, and the new private key in each environment. Installed builds take only updates signed
   with the key they were built with. The certificate expires in December 2036.
+
+## App Store
+
+The **App Store** workflow releases Polso, the App Store app, from `main`. It runs only in
+`lightwork-studio/polso`, and only while `POLSO_APP_STORE_ENABLED` is `true` in the `app-store`
+environment, which holds the App Store Connect key, the Expo token and the update signing key,
+admits `main` alone, and waits for the maintainer's approval on every run, with no admin bypass.
+
+- **A release** starts with a version tag such as `v1.0.0` on the final commit of a pull request
+  merged into `main`, once CI has passed on it. The workflow checks both before any job gets a
+  key, then builds that commit on a GitHub macOS runner with the tag's version, uploads it to App
+  Store Connect, and records it on EAS under its runtime version. Submit it for review in App
+  Store Connect. Version tags can't be reused: pick a version higher than the last one App Store
+  Connect has.
+- **A fix** without native changes can ship as an over-the-air update instead of a new review.
+  Once App Review has approved a release, set `POLSO_APPROVED_STORE_TAG` to its tag in the
+  `app-store` environment. Then merge the fix, wait for CI, and run the workflow by hand with that
+  tag and the fix's commit on `main`. It publishes the commit as a signed update on the
+  `production` channel, and only if a store build exists for its runtime version; a fix that
+  changes the native layer needs a new release. Fixes must stay within what App Review approved.
+
+`scripts/release-store.sh` does the work, and `scripts/release-config.mts` refuses to release
+until the app is linked to its EAS project and its App Store Connect record. To stop releasing,
+set the switch to `false`. To roll back a fix, republish the previous update on `production` with
+`eas update:republish`.
 
 ## Health access
 
