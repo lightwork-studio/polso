@@ -37,7 +37,8 @@ fail() {
 
 start
 
-[ "$(docker exec "$name" id -u)" != 0 ] || fail "The server runs as root."
+uid="$(docker exec "$name" id -u)"
+[ -n "$uid" ] && [ "$uid" != 0 ] || fail "The server runs as root."
 
 mcp="$(curl -s -o - -w '\n%{http_code}' -X POST "http://127.0.0.1:$port/mcp" | tail -1)"
 [ "$mcp" = 401 ] || fail "MCP without a token answered $mcp, not 401."
@@ -52,6 +53,20 @@ docker exec "$name" polso-server admin agents add smoke >/dev/null 2>&1
 modes="$(docker exec "$name" stat -c '%a %U' /data /data/polso.db)"
 [ "$modes" = "$(printf '700 node\n600 node')" ] || fail "The data isn't private to the server: $modes"
 
+# SQLite spills a big index build to temporary files, as a migration on a long history does.
+# They must work while the container's own files are read-only.
+docker exec "$name" node --no-warnings -e '
+  const { DatabaseSync } = require("node:sqlite");
+  const db = new DatabaseSync("/data/smoke-scratch.db");
+  db.exec("PRAGMA cache_size = -256; CREATE TABLE t (a TEXT)");
+  const insert = db.prepare("INSERT INTO t VALUES (?)");
+  db.exec("BEGIN");
+  for (let i = 0; i < 200000; i++) insert.run(String(Math.random()));
+  db.exec("COMMIT; CREATE INDEX t_a ON t (a)");
+  db.close();
+' || fail "SQLite can't build a big index in the container."
+docker exec "$name" rm -f /data/smoke-scratch.db
+
 for _ in $(seq 1 30); do
   health="$(docker inspect --format '{{.State.Health.Status}}' "$name")"
   [ "$health" = healthy ] && break
@@ -62,6 +77,8 @@ done
 started="$(date +%s)"
 docker stop "$name" >/dev/null
 [ $(($(date +%s) - started)) -lt 5 ] || fail "The server took 5 seconds or more to stop."
+code="$(docker inspect --format '{{.State.ExitCode}}' "$name")"
+[ "$code" = 0 ] || fail "The server exited with $code when stopped."
 docker rm "$name" >/dev/null
 
 start

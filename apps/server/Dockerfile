@@ -25,15 +25,20 @@ FROM ${NODE_IMAGE}
 LABEL org.opencontainers.image.title="Polso server" \
       org.opencontainers.image.description="Self-hosted Polso server: a copy of your Apple Health data for your agents, over MCP" \
       org.opencontainers.image.source="https://github.com/lightwork-studio/polso" \
-      org.opencontainers.image.licenses="AGPL-3.0-only"
+      org.opencontainers.image.licenses="AGPL-3.0-only AND MPL-2.0"
 COPY --from=build --chmod=0755 /src/apps/server/dist/polso-server.mjs /usr/local/bin/polso-server
+# The server is AGPL-3.0-only; the bundled shared package (packages/mcp) is MPL-2.0.
+COPY LICENSE.md /usr/share/doc/polso-server/
+COPY LICENSES/AGPL-3.0-only.txt LICENSES/MPL-2.0.txt /usr/share/doc/polso-server/LICENSES/
 # The data directory belongs to the image's unprivileged node user. A named volume mounted here
 # takes that owner; a host directory needs it too (uid 1000).
 COPY --from=build --chown=node:node /data /data
+# SQLite spills big sorts and index builds (a migration, say) to temporary files. Keep them on the
+# data volume, so they work and stay private when the container's own files are read-only.
 ENV POLSO_DATA=/data \
     POLSO_HOST=0.0.0.0 \
     POLSO_PORT=8788 \
-    NODE_ENV=production
+    SQLITE_TMPDIR=/data
 USER node
 VOLUME /data
 EXPOSE 8788

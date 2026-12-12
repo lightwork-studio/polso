@@ -134,8 +134,12 @@ again.
 
 The image `ghcr.io/lightwork-studio/polso-server` runs on linux/amd64 and linux/arm64. `:main`
 follows the main branch, and a release has its own version tag and `:latest`. Every image
-carries a build provenance attestation (`gh attestation verify oci://<image>
---repo lightwork-studio/polso`).
+carries a build provenance attestation from the publishing workflow:
+
+```sh
+gh attestation verify oci://ghcr.io/lightwork-studio/polso-server:main --repo lightwork-studio/polso \
+  --signer-workflow lightwork-studio/polso/.github/workflows/server-image.yml
+```
 
 ```sh
 docker run -d --name polso --restart unless-stopped \
@@ -167,7 +171,7 @@ The server listens on port 8788 in the container. The port mapping above keeps i
 loopback, for the HTTPS proxy in front of it; the server warns at start that it listens beyond
 the container. It runs as the image's unprivileged `node` user (uid 1000) and keeps its data in
 `/data`. A named volume, as above, gets the right owner by itself; a host directory must belong
-to uid 1000. The server writes nothing outside `/data`, so the container's own files can stay
+to uid 1000. The server and SQLite write only to `/data`, so the container's own files can stay
 read-only, as above. Run admin commands in the container:
 
 ```sh

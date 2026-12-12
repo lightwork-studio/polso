@@ -4,7 +4,7 @@ name: Server image
 # requests only build and test it, without credentials.
 #
 # Pushes to main publish ghcr.io/lightwork-studio/polso-server:main, and a tag server-v<version>
-# publishes :<version> and :latest, for linux/amd64 and linux/arm64, with a build provenance
+# on main publishes :<version> and :latest, for linux/amd64 and linux/arm64, with a build provenance
 # attestation. Publishing uses the workflow's own GITHUB_TOKEN and holds no other secret.
 on:
   pull_request:
@@ -38,7 +38,7 @@ jobs:
           load: true
           tags: polso-server:test
       - name: Start it and try it
-        run: apps/server/scripts/smoke-test-image.sh polso-server:test
+        run: bash apps/server/scripts/smoke-test-image.sh polso-server:test
 
   publish:
     needs: test
@@ -57,8 +57,38 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+          fetch-depth: 0
+      # Only reviewed code: a tag must name a commit on main, and a version without a suffix. A
+      # run for main that main has moved past (a re-run, say) publishes nothing, so :main never
+      # moves back.
+      - name: Check the revision
+        id: revision
+        run: |
+          git fetch --quiet origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_SHA isn't on main. Only commits on main are published."
+            exit 1
+          fi
+          case "$GITHUB_REF" in
+            refs/heads/main)
+              if [ "$(git rev-parse origin/main)" != "$GITHUB_SHA" ]; then
+                echo "::warning::main has moved past $GITHUB_SHA. The newer run publishes."
+                echo "publish=false" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              ;;
+            refs/tags/server-v*)
+              if ! [[ "$GITHUB_REF_NAME" =~ ^server-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                echo "::error::Release tags look like server-v1.2.3."
+                exit 1
+              fi
+              ;;
+          esac
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+      - if: steps.revision.outputs.publish == 'true'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - id: meta
+        if: steps.revision.outputs.publish == 'true'
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.IMAGE }}
@@ -66,9 +96,15 @@ jobs:
           tags: |
             type=raw,value=main,enable=${{ github.ref == 'refs/heads/main' }}
             type=sha,format=long,enable=${{ github.ref == 'refs/heads/main' }}
-            type=match,pattern=server-v(\d+\.\d+\.\d+.*),group=1
+            type=match,pattern=^server-v(\d+\.\d+\.\d+)$,group=1
             type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/server-v') }}
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+          # The repository's own metadata would replace the Dockerfile's title and licenses.
+          labels: |
+            org.opencontainers.image.title=Polso server
+            org.opencontainers.image.description=Self-hosted Polso server: a copy of your Apple Health data for your agents, over MCP
+            org.opencontainers.image.licenses=AGPL-3.0-only AND MPL-2.0
+      - if: steps.revision.outputs.publish == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -76,6 +112,7 @@ jobs:
       # The bundling stage runs on the runner's own platform and the final stage only copies
       # files, so the arm64 image needs no emulation.
       - id: push
+        if: steps.revision.outputs.publish == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -86,7 +123,8 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           provenance: mode=max
           sbom: true
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      - if: steps.revision.outputs.publish == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.push.outputs.digest }}
