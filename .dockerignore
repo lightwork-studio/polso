@@ -1,0 +1,13 @@
+# Only what apps/server/Dockerfile copies.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.base.json
+!patches/
+!packages/mcp/
+!apps/server/
+**/node_modules
+**/dist
+apps/server/data
+apps/server/test
