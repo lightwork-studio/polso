@@ -95,3 +95,18 @@ it("refuses an unknown variant instead of building under a default identity", ()
   vi.stubEnv("POLSO_APP_VARIANT", "");
   expect(resolveApp).toThrow("Unknown Polso app variant: ");
 });
+
+it("gives only the App Store app the release tag's version", () => {
+  vi.stubEnv("POLSO_STORE_VERSION", "1.2.3");
+  vi.stubEnv("POLSO_APP_VARIANT", "production");
+  expect(resolveApp().version).toBe("1.2.3");
+  // A release resolves the preview's config too (its signing certificate), which keeps its own.
+  vi.stubEnv("POLSO_APP_VARIANT", "preview");
+  expect(resolveApp().version).toBe(base.version);
+  // App Store Connect takes X.Y.Z; anything else stops the build instead of shipping it.
+  vi.stubEnv("POLSO_APP_VARIANT", "production");
+  for (const version of ["v1.2.3", "1.2", "01.2.3", "1.2.3-beta"]) {
+    vi.stubEnv("POLSO_STORE_VERSION", version);
+    expect(() => resolveApp(), version).toThrow("POLSO_STORE_VERSION must be X.Y.Z");
+  }
+});

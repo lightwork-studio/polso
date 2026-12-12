@@ -37,12 +37,13 @@ module.exports = ({ config }) => {
   }
 
   const { bundleIdentifier, projectId, developmentClient, ...app } = variants[variant];
+  // Only the App Store app takes it: the release scripts also resolve the other variants' configs.
   const storeVersion = process.env.POLSO_STORE_VERSION;
   if (storeVersion !== undefined && storeVersion !== "") {
-    if (variant !== "production" || !STORE_VERSION.test(storeVersion)) {
-      throw new Error(`POLSO_STORE_VERSION=${storeVersion} is for App Store builds, as X.Y.Z.`);
+    if (!STORE_VERSION.test(storeVersion)) {
+      throw new Error(`POLSO_STORE_VERSION must be X.Y.Z, not ${storeVersion}.`);
     }
-    app.version = storeVersion;
+    if (variant === "production") app.version = storeVersion;
   }
   // app.json links the preview to its project. Drop that link, so a variant only ever carries its
   // own project, or none.
