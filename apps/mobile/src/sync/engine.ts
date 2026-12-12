@@ -60,6 +60,11 @@ export interface SyncSource {
   timeZone(): string;
   /** The local day of a time, as YYYY-MM-DD. */
   dayOf(date: Date): string;
+  /**
+   * Whether the local days dayOf gives are the days of `zone` at `date`. After the phone's zone
+   * changes, the zone's name and the clock's offset might update at different moments.
+   */
+  inZone(zone: string, date: Date): boolean;
 }
 
 export interface SyncState {
@@ -70,7 +75,7 @@ export interface SyncState {
   /**
    * Quantity types whose daily statistics are still owed for their whole history, from the
    * earliest day seen: sent after a type's first full pass, and kept until they are, so a run
-   * that stops partway sends them next time.
+   * that stops partway sends them next time. It moves on as each range of days is sent.
    */
   readonly statsOwed?: Readonly<Record<string, string>>;
   /**
@@ -233,6 +238,8 @@ export class SyncEngine {
    * daily statistics for its whole history, so they're sent again in the new zone's days
    * (docs/sync-protocol.md). The mark is saved with the new zone in one go; if HealthKit can't
    * say where a type's history starts, the zone stays as it was and the next run tries again.
+   * So it does while the new zone's name and the clock's days disagree: this run's days are
+   * still the old zone's, and saving the new zone with them would leave nothing to resend later.
    */
   private async checkZone(
     types: readonly HealthType[],
@@ -241,7 +248,7 @@ export class SyncEngine {
   ): Promise<void> {
     const zone = this.source.timeZone();
     const { statsZone, anchors } = state();
-    if (statsZone === zone) return;
+    if (statsZone === zone || !this.source.inZone(zone, this.now())) return;
     // Without a zone yet (a first sync, or state from before zones were kept) the statistics
     // still to go are in this zone already.
     let statsOwed = state().statsOwed;
@@ -310,21 +317,34 @@ export class SyncEngine {
     if (owed !== undefined) {
       // A little past today too, so days an earlier zone ran ahead into are replaced.
       const until = addDays(this.source.dayOf(this.now()), ZONE_MARGIN_DAYS);
-      await this.sendStats(type, [owed, until], send);
+      // What's owed moves on after each range, so a run cut short (a background wake lasts about
+      // 25 seconds) goes on from there next time instead of starting the type over.
+      await this.sendStats(type, [owed, until], send, async (end) => {
+        if (end < until) {
+          await save({
+            ...state(),
+            statsOwed: { ...state().statsOwed, [type.id]: addDays(end, 1) },
+          });
+        }
+      });
       const { [type.id]: _sent, ...rest } = state().statsOwed ?? {};
       await save({ ...state(), statsOwed: rest });
     }
   }
 
-  /** Sends a quantity type's daily statistics for a range, one slice per upload. */
+  /**
+   * Sends a quantity type's daily statistics for a range, one slice per upload: range by range,
+   * every statistic of one range before the next, calling `sent` after each range.
+   */
   private async sendStats(
     type: HealthType,
     [from, to]: [string, string],
     send: (changes: Upload) => Promise<void>,
+    sent?: (end: string) => Promise<void>,
   ): Promise<void> {
     const unit = agentUnit(type);
-    for (const statistic of statisticsFor(type)) {
-      for (const [start, end] of dayRanges(from, to)) {
+    for (const [start, end] of dayRanges(from, to)) {
+      for (const statistic of statisticsFor(type)) {
         const values = await this.source.dailyStats(type, statistic, start, end);
         await send({
           dailyStats: [
@@ -339,6 +359,7 @@ export class SyncEngine {
           ],
         });
       }
+      await sent?.(end);
     }
   }
 

@@ -85,8 +85,11 @@ class FakeHealth implements SyncSource {
     return { HKCharacteristicTypeIdentifierBloodType: "A+" };
   }
   zone = "Europe/Berlin";
+  /** The zone whose days dayOf gives, when it lags behind the zone's name. */
+  clockZone?: string;
   timeZone = () => this.zone;
   dayOf = (date: Date) => date.toISOString().slice(0, 10);
+  inZone = (zone: string) => zone === (this.clockZone ?? this.zone);
 }
 
 /** A server that records uploads, with a generation that erasing changes. */
@@ -233,6 +236,55 @@ describe("sync engine", () => {
     await engine().run();
     expect(health.statsCalls).toEqual([[STEPS.id, "sum", "2026-11-20", "2026-11-29"]]);
     expect(store.state.statsOwed).toEqual({});
+  });
+
+  it("moves owed statistics on range by range, so a cut-off run resumes mid-type", async () => {
+    health.typeList = [HEART];
+    health.add(HEART, [sample(1, HEART, "2010-01-01"), sample(2, HEART, "2026-11-26")]);
+    const ranges = dayRanges("2010-01-01", "2026-11-29");
+    expect(ranges).toHaveLength(3);
+    // Characteristics, the batch and the first range's three statistics go through.
+    server.failAfter = 5;
+    await expect(engine().run()).rejects.toThrow("offline");
+    expect(store.state.statsOwed).toEqual({ [HEART.id]: ranges[1]?.[0] });
+    server.failAfter = undefined;
+    health.statsCalls = [];
+    await engine().run();
+    expect(health.statsCalls).toEqual(
+      ranges
+        .slice(1)
+        .flatMap(([from, to]) =>
+          ["average", "min", "max"].map((statistic) => [HEART.id, statistic, from, to]),
+        ),
+    );
+    expect(store.state.statsOwed).toEqual({});
+  });
+
+  it("gets through a long type and the ones after it over several short wakes", async () => {
+    health.typeList = [HEART, STEPS];
+    health.add(HEART, [sample(1, HEART, "2010-01-01"), sample(2, HEART, "2026-11-26")]);
+    health.add(STEPS, [sample(3, STEPS, "2026-11-20")]);
+    // Each wake has time for five uploads; heart rate's whole history takes nine (3 × 3).
+    const upload = server.client.upload;
+    let budget = 0;
+    server.client.upload = async (changes, signal) => {
+      if (budget-- <= 0) throw new SyncError("stopped", "Stopped.");
+      return upload(changes, signal);
+    };
+    const done = () =>
+      store.state.anchors[STEPS.id] !== undefined &&
+      Object.keys(store.state.statsOwed ?? { none: "" }).length === 0;
+    let wakes = 0;
+    while (!done() && wakes < 10) {
+      wakes++;
+      budget = 5;
+      await engine()
+        .run()
+        .catch(() => undefined);
+    }
+    expect(server.ids.has(sample(3, STEPS, "x").id)).toBe(true);
+    expect(store.state.statsOwed).toEqual({});
+    expect(wakes).toBeLessThanOrEqual(4);
   });
 
   it("sends everything again when the server names a new generation", async () => {
@@ -430,6 +482,24 @@ describe("time zone changes", () => {
     expect(store.state.statsZone).toBe("Europe/Berlin");
     expect(health.statsCalls).toEqual([]);
     health.firstDayFails = false;
+    await engine().run();
+    expect(store.state.statsZone).toBe("Asia/Tokyo");
+    expect(health.statsCalls).toEqual([[STEPS.id, "sum", "2026-11-18", "2026-11-29"]]);
+  });
+
+  it("keeps the old zone while the clock's days still lag behind the new zone's name", async () => {
+    health.add(STEPS, [sample(1, STEPS, "2026-11-20")]);
+    await engine().run();
+    // Polso was suspended across the move: Intl names the new zone, Date still has Berlin's offset.
+    health.zone = "Asia/Tokyo";
+    health.clockZone = "Europe/Berlin";
+    health.statsCalls = [];
+    await engine().run();
+    expect(store.state.statsZone).toBe("Europe/Berlin");
+    expect(store.state.statsOwed).toEqual({});
+    expect(health.statsCalls).toEqual([]);
+    // Once the clock catches up, the resend happens in the new zone's days.
+    health.clockZone = undefined;
     await engine().run();
     expect(store.state.statsZone).toBe("Asia/Tokyo");
     expect(health.statsCalls).toEqual([[STEPS.id, "sum", "2026-11-18", "2026-11-29"]]);
