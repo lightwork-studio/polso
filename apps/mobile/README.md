@@ -102,8 +102,12 @@ admits `main` alone, and waits for the maintainer's approval on every run, with 
   Once App Review has approved a release, set `POLSO_APPROVED_STORE_TAG` to its tag in the
   `app-store` environment. Then merge the fix, wait for CI, and run the workflow by hand with that
   tag and the fix's commit on `main`. It publishes the commit as a signed update on the
-  `production` channel, and only if a store build exists for its runtime version; a fix that
-  changes the native layer needs a new release. Fixes must stay within what App Review approved.
+  `production` channel, but only if the approved release is the newest release tag on `main`
+  (later releases with the same runtime would take the fix too), the fix has the approved
+  release's runtime version (a fix that changes the native layer needs a new release), a store
+  build with that runtime exists, and the live update for it is from an earlier commit (an old run
+  never takes people back; roll back with `eas update:republish` instead). Fixes must stay within
+  what App Review approved.
 
 `scripts/release-store.sh` does the work, and `scripts/release-config.mts` refuses to release
 until the app is linked to its EAS project and its App Store Connect record. To stop releasing,

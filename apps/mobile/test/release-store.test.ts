@@ -37,31 +37,37 @@ function throwawayPair() {
 }
 const base64 = (pem: string) => Buffer.from(pem).toString("base64");
 
-// Stands in for `pnpm exec eas`: records each call with what it could see, and answers like EAS.
+// Stands in for pnpm and \`pnpm exec eas\`: records each call with what it could see, and answers
+// like EAS. A checkout's runtime version is the content of its runtime.txt, if it has one.
 const FAKE_PNPM = `#!/usr/bin/env node
 const fs = require("node:fs");
-const [exec, tool, command, ...rest] = process.argv.slice(2);
-if (exec !== "exec" || tool !== "eas") process.exit(2);
+let [exec, tool, command, ...rest] = process.argv.slice(2);
+if (exec === "install") [command, rest] = ["install", process.argv.slice(3)];
+else if (exec !== "exec" || tool !== "eas") process.exit(2);
 const flag = (name) => rest[rest.indexOf(name) + 1];
 const secrets = ["ASC_API_KEY_P8", "ASC_API_KEY_ID", "ASC_API_ISSUER_ID", "EXPO_UPDATES_SIGNING_KEY_BASE64"]
   .filter((name) => process.env[name] !== undefined);
+const runtime = fs.existsSync("runtime.txt") ? fs.readFileSync("runtime.txt", "utf8").trim() : "native-runtime";
 const call = { command, args: rest, secrets, variant: process.env.POLSO_APP_VARIANT,
-  version: process.env.POLSO_STORE_VERSION };
+  version: process.env.POLSO_STORE_VERSION, cwd: process.cwd() };
 if (command === "update") call.key = fs.readFileSync(flag("--private-key-path"), "utf8");
 if (command === "submit") call.submit = JSON.parse(fs.readFileSync("eas.json", "utf8")).submit.production.ios;
 if (command === "submit") call.ascKey = fs.readFileSync(call.submit.ascApiKeyPath, "utf8");
 fs.appendFileSync(process.env.TEST_CALLS, JSON.stringify(call) + "\\n");
 if (command === "env:exec") {
-  console.log(JSON.stringify({ runtimeVersion: "native-runtime" }));
+  console.log(JSON.stringify({ runtimeVersion: runtime }));
+} else if (command === "update:list") {
+  if (flag("--branch") !== "production") process.exit(2);
+  console.log(process.env.TEST_UPDATES ?? '{"currentPage":[]}');
 } else if (command === "build:list") {
-  if (flag("--fingerprint-hash") !== "native-runtime") process.exit(2);
+  if (flag("--fingerprint-hash") !== "native-runtime") { console.log("[]"); process.exit(0); }
   const uploaded = fs.existsSync(process.env.TEST_CALLS + ".uploaded");
   console.log(uploaded ? '[{"status":"FINISHED","isForIosSimulator":false}]' : process.env.TEST_BUILDS);
 } else if (command === "build") {
   fs.writeFileSync(flag("--output"), "ipa");
 } else if (command === "upload") {
   fs.writeFileSync(process.env.TEST_CALLS + ".uploaded", "");
-} else if (command !== "update" && command !== "submit") process.exit(2);
+} else if (!["update", "submit", "install"].includes(command)) process.exit(2);
 `;
 
 function setUp() {
@@ -243,6 +249,90 @@ it.skipIf(process.platform === "win32")(
         expect(refused.stderr).toContain(message);
         expect(refused.calls.map((call) => call.command)).not.toContain("update");
       }
+
+      // The approved release's runtime comes from the tag's own commit, installed beside the fix
+      // in a worktree that is gone afterwards.
+      const resolved = ota.calls.filter((call) => call.command === "env:exec");
+      expect(resolved).toHaveLength(2);
+      expect(resolved[1].cwd).not.toBe(resolved[0].cwd);
+      expect(ota.calls.map((call) => call.command)).toContain("install");
+      expect(git("worktree", "list").split("\n")).toHaveLength(1);
+      // The update names its commit, so a later run can tell whether it would go backwards.
+      const fix = git("rev-parse", "HEAD");
+      expect(update.args[update.args.indexOf("--message") + 1]).toBe(`v1.2.3 ${fix} Fix`);
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "never lands a fix on another release's native layer or over a newer fix",
+  { timeout: 60_000 },
+  () => {
+    const { work, cwd, git, release } = setUp();
+    try {
+      const finished = '[{"status":"FINISHED","isForIosSimulator":false}]';
+      const tagCommit = git("rev-parse", "v1.2.3");
+      git("commit", "-q", "--allow-empty", "-m", "Fix");
+      const fix = git("rev-parse", "HEAD");
+      git("update-ref", "refs/remotes/origin/main", "HEAD");
+      const live = (message: string) =>
+        JSON.stringify({
+          currentPage: [
+            { runtimeVersion: "older-runtime", message: "[Dec 01 10:00 by robot] anything" },
+            {
+              runtimeVersion: "native-runtime",
+              message: `[Dec 13 10:00 by robot: 1a2b..., runtimeVersion: native-runtime] ${message}`,
+            },
+          ],
+        });
+
+      // Over the release itself or an earlier fix, a fix publishes.
+      for (const earlier of [tagCommit, fix]) {
+        const ota = release("ota", {
+          TEST_BUILDS: finished,
+          TEST_UPDATES: live(`v1.2.3 ${earlier} Earlier`),
+        });
+        expect(ota.status, ota.stderr).toBe(0);
+      }
+      // Over a newer fix (a re-run of an old dispatch), or an update this workflow didn't
+      // publish, it doesn't.
+      git("commit", "-q", "--allow-empty", "-m", "Newer fix");
+      const newer = git("rev-parse", "HEAD");
+      git("reset", "-q", "--hard", fix);
+      for (const [message, refusal] of [
+        [`v1.2.3 ${newer} Newer fix`, `The live update is from ${newer}`],
+        ["published by hand", "wasn't published by this workflow"],
+      ] as const) {
+        const refused = release("ota", { TEST_BUILDS: finished, TEST_UPDATES: live(message) });
+        expect(refused.status, refusal).toBe(1);
+        expect(refused.stderr).toContain(refusal);
+        expect(refused.calls.map((call) => call.command)).not.toContain("update");
+      }
+
+      // A later release added native code: even with its build uploaded (and perhaps in review),
+      // a fix on top of it is not a fix for the approved release.
+      // A later release with the same runtime (only JavaScript changed) would take every fix meant
+      // for the approved one, so fixes wait until it is approved and named.
+      git("tag", "v1.3.0");
+      const later = release("ota", { TEST_BUILDS: finished });
+      expect(later.status).toBe(1);
+      expect(later.stderr).toContain("v1.3.0 is a later release than v1.2.3");
+      expect(later.calls).toEqual([]);
+      git("tag", "-d", "v1.3.0");
+
+      writeFileSync(join(cwd, "runtime.txt"), "new-native-runtime\n");
+      git("add", "runtime.txt");
+      git("commit", "-q", "-m", "Native change");
+      git("update-ref", "refs/remotes/origin/main", "HEAD");
+      const native = release("ota", { TEST_BUILDS: finished });
+      expect(native.status).toBe(1);
+      expect(native.stderr).toContain(
+        "runtime is new-native-runtime, but v1.2.3's is native-runtime",
+      );
+      expect(native.calls.map((call) => call.command)).not.toContain("update");
+      expect(git("worktree", "list").split("\n")).toHaveLength(1);
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
@@ -255,17 +345,20 @@ it.skipIf(process.platform === "win32")(
   () => {
     const { work, cwd, release, easJson } = setUp();
     try {
-      for (const [key, value] of [
-        ["EXPO_TOKEN", "from-eas-json"],
-        ["BASH_ENV", "/tmp/payload.sh"],
-        ["POLSO_APP_VARIANT", "preview"],
-        ["EXPO_PUBLIC_LABEL", "off\nEXPO_TOKEN=from-eas-json"],
+      const notTaken = "for production, which the release does not take from it.";
+      for (const [key, value, message] of [
+        ["EXPO_TOKEN", "from-eas-json", `eas.json sets EXPO_TOKEN ${notTaken}`],
+        ["BASH_ENV", "/tmp/payload.sh", `eas.json sets BASH_ENV ${notTaken}`],
+        ["EXPO_PUBLIC_LABEL", "off\nEXPO_TOKEN=from-eas-json", `EXPO_PUBLIC_LABEL ${notTaken}`],
+        // Another variant is caught earlier, by the configuration check.
+        ["POLSO_APP_VARIANT", "preview", "doesn't build the App Store app"],
       ] as const) {
         const injected = JSON.parse(easJson);
         injected.build.production.env[key] = value;
         writeFileSync(join(cwd, "eas.json"), JSON.stringify(injected));
         const refused = release("build");
         expect(refused.status, key).toBe(1);
+        expect(refused.stderr, key).toContain(message);
         expect(refused.calls, key).toEqual([]);
       }
     } finally {

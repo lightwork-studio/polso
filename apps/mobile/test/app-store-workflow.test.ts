@@ -46,6 +46,9 @@ it("checks that a release names a merged, checked commit of main before any job 
   expect(all.verify).not.toContain("secrets.");
   expect(all.verify).toContain("repos/$REPO/commits/$revision/pulls");
   expect(all.verify).toContain("actions/workflows/ci.yml/runs?head_sha=$revision&event=push");
+  // A dispatched fix must never rebuild the tag, nor a tag push publish an update.
+  expect(all.build).toContain("if: needs.verify.outputs.mode == 'build'");
+  expect(all.update).toContain("if: needs.verify.outputs.mode == 'ota'");
   for (const name of ["build", "update"]) {
     expect(all[name], name).toContain("needs: verify");
     expect(all[name], name).toContain("environment: app-store");

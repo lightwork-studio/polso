@@ -71,6 +71,18 @@ if [ "$mode" = ota ] && [ "$tag" != "${POLSO_APPROVED_STORE_TAG:-}" ]; then
   echo "Updates go only to the approved release (POLSO_APPROVED_STORE_TAG is '${POLSO_APPROVED_STORE_TAG:-}'), not $tag." >&2
   exit 1
 fi
+# Releases that share a runtime take the same updates, since the app version isn't part of it. So
+# the approved release must be the newest on main: a fix then never reaches a later release still
+# in review, nor takes a newer approved one back to older code.
+if [ "$mode" = ota ]; then
+  for other in $(git tag --list 'v*' --merged refs/remotes/origin/main); do
+    if [[ "$other" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] &&
+      ! git merge-base --is-ancestor "refs/tags/$other^{commit}" "$tag_commit"; then
+      echo "$other is a later release than $tag: fixes go only to the newest release on main. Once $other is approved, set POLSO_APPROVED_STORE_TAG to it." >&2
+      exit 1
+    fi
+  done
+fi
 
 # The project and App Store record are set when Polso gets them; refuse placeholders.
 node scripts/release-config.mts
@@ -110,10 +122,14 @@ done <<<"$build_env"
 export POLSO_APP_VARIANT=production
 export POLSO_STORE_VERSION="${tag#v}"
 
-runtime="$(eas env:exec production \
-  'EXPO_NO_DOTENV=1 pnpm exec expo-updates runtimeversion:resolve --platform ios --workflow managed' \
-  --non-interactive |
-  node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).runtimeVersion??""))')"
+# The runtime version (the native layer's fingerprint) of the checkout in the current directory.
+resolve_runtime() {
+  eas env:exec production \
+    'EXPO_NO_DOTENV=1 pnpm exec expo-updates runtimeversion:resolve --platform ios --workflow managed' \
+    --non-interactive |
+    node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).runtimeVersion??""))'
+}
+runtime="$(resolve_runtime)"
 if [ -z "$runtime" ]; then
   echo "Could not resolve the iOS runtime version." >&2
   exit 1
@@ -131,16 +147,53 @@ recorded_builds() {
 }
 
 if [ "$mode" = ota ]; then
-  if [ "$(recorded_builds)" -eq 0 ]; then
-    echo "No App Store build has runtime $runtime: this commit changes the native layer, which needs a new release." >&2
+  work="$(mktemp -d)"
+  cleanup() {
+    git worktree remove --force "$work/release" >/dev/null 2>&1 || true
+    rm -rf "$work"
+  }
+  trap cleanup EXIT
+  # An update reaches every store build with its runtime, whichever release that is. It must be
+  # the approved release's own runtime, so a fix never lands on a build App Review hasn't
+  # approved, such as a later release with new native code that is still in review. Resolve it
+  # from the tag's commit, checked out and installed beside this one.
+  if [ "$commit" = "$tag_commit" ]; then
+    release_runtime="$runtime"
+  else
+    git worktree add --quiet --detach "$work/release" "$tag_commit"
+    (cd "$work/release" && pnpm install --frozen-lockfile --prefer-offline >&2)
+    release_runtime="$(cd "$work/release/$(git rev-parse --show-prefix)" && resolve_runtime)"
+  fi
+  if [ "$release_runtime" != "$runtime" ]; then
+    echo "This commit's runtime is $runtime, but $tag's is ${release_runtime:-unknown}: it changes the native layer, which needs a new release." >&2
     exit 1
   fi
-  key_dir="$(mktemp -d)"
-  trap 'rm -rf "$key_dir"' EXIT
-  printf '%s' "$signing_key" | node scripts/signing-key.mts "$key_dir/private-key.pem"
+  if [ "$(recorded_builds)" -eq 0 ]; then
+    echo "No App Store build has runtime $runtime, so no installed app could take this update." >&2
+    exit 1
+  fi
+  # Runs finish in the order they were approved, and old runs can be re-run: never let an older
+  # fix replace a newer one on people's phones. Each update's message names its commit; an update
+  # for this runtime that doesn't was published outside this workflow and needs a look first.
+  latest="$(eas update:list --branch production --json --non-interactive |
+    RUNTIME="$runtime" node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{
+      const groups=JSON.parse(s||"{}").currentPage??[];
+      const newest=groups.find(g=>g.runtimeVersion===process.env.RUNTIME);
+      if(!newest){console.log("none");return}
+      const named=/\] v[0-9]+\.[0-9]+\.[0-9]+ ([0-9a-f]{40})( |$)/.exec(newest.message??"");
+      console.log(named?named[1]:"unknown")})')"
+  if [ "$latest" = unknown ]; then
+    echo "The newest update for runtime $runtime wasn't published by this workflow; check it before publishing over it." >&2
+    exit 1
+  fi
+  if [ "$latest" != none ] && ! git merge-base --is-ancestor "$latest" "$commit"; then
+    echo "The live update is from $latest, which $short doesn't include: publish a newer fix, or roll back with eas update:republish." >&2
+    exit 1
+  fi
+  printf '%s' "$signing_key" | node scripts/signing-key.mts "$work/private-key.pem"
   eas update --channel production --platform ios --environment production \
-    --message "$tag $short $(git log -1 --format=%s)" \
-    --private-key-path "$key_dir/private-key.pem" --non-interactive
+    --message "$tag $commit $(git log -1 --format=%s)" \
+    --private-key-path "$work/private-key.pem" --non-interactive
   report "Commit $short published to $tag's store builds as an update on production."
   exit 0
 fi
