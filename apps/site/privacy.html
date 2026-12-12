@@ -69,7 +69,7 @@
           Polso asks iOS for permission to read Apple Health data, type by type, and you choose what it
           may read. It never asks to write. Polso reads from Health when it needs to answer an agent or
           sync, and keeps no copy of your Health data of its own on the phone. You can change what Polso
-          may read at any time in Settings, under Privacy &amp; Security, Health, Polso.
+          may read at any time in Settings, under Health, Data Access &amp; Devices, Polso.
         </p>
         <p>
           On the phone Polso keeps what it needs to work: the agent access token, the address of a
@@ -98,8 +98,8 @@
         <h2 id="server">Your own server</h2>
         <p>
           If you pair Polso with a Polso server, Polso sends that server a copy of the Health data it
-          can read: records, workouts, daily statistics, profile values such as blood type, and your
-          time zone. It sends it over HTTPS, when you open Polso and in the background when Health has
+          can read: records and workouts with the app or device that recorded each, daily statistics, profile
+          values such as blood type, and your time zone. It sends it over HTTPS, when you open Polso and in the background when Health has
           new data. Polso pairs only after you confirm the server’s name.
         </p>
         <p>
@@ -117,8 +117,7 @@
           update version, a random identifier for this installation of Polso and, if an update failed
           to start, the IDs of failed updates and the last error that stopped Polso from launching.
           Expo also sees your IP address. Expo uses this to deliver the right update and count
-          installations and failed launches. It contains no Health data and nothing that identifies
-          you. Expo keeps the error text for 3 days. I use this to deliver working updates, which is my
+          installations and failed launches. It contains no Health data, and no name or account. Expo keeps the error text for 3 days. I use this to deliver working updates, which is my
           legitimate interest (Art. 6 (1) (f) GDPR).
         </p>
       </section>
@@ -129,8 +128,9 @@
           Apple distributes Polso through the App Store and its test build Polso Preview through
           TestFlight, as its own controller under Apple’s privacy policy. If you agreed in your
           iPhone’s settings to share analytics with app developers, Apple gives me crash reports and
-          aggregated usage statistics without your identity. TestFlight shows me testers’ feedback and
-          the email address they were invited with.
+          aggregated usage statistics without your identity. In TestFlight, Apple also gives me testers’
+          crash reports with their device model and iOS version, the feedback they send and the email
+          address they were invited with.
         </p>
       </section>
 
@@ -194,8 +194,8 @@
       <section aria-labelledby="retention">
         <h2 id="retention">How long data is kept, and deleting it</h2>
         <ul>
-          <li><strong>On your iPhone</strong>, Polso’s tokens, server address and settings stay until you unpair, make a new token or delete the app.</li>
-          <li><strong>Your server’s copy</strong> stays until you erase it: choose Erase its copy and unpair in Polso, or run <code>polso-server admin erase --yes</code> on the server.</li>
+          <li><strong>On your iPhone</strong>, Polso’s tokens, server address and settings stay until you unpair, make a new token or delete the app. Deleting Polso stops it sending or serving anything, but iOS may keep its tokens in the Keychain: if you install it again, make a new agent token to lock out agents that had the old one.</li>
+          <li><strong>Your server’s copy</strong> stays until you erase it: choose Erase its copy and unpair in Polso. On the server, run <code>polso-server admin devices revoke --all</code>, then <code>polso-server admin erase --yes</code>. Erasing alone leaves your iPhone paired, and it sends everything again on its next sync.</li>
           <li><strong>Expo</strong> keeps update request records to count installations and failed launches of each update, and deletes the error text after 3 days.</li>
           <li><strong>Email</strong> is deleted once your request is settled.</li>
         </ul>

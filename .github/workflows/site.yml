@@ -5,13 +5,10 @@ name: Site
 # environment, which admits main alone and holds the Pages deploy token, and it runs nothing but
 # the pinned Wrangler from the lockfile.
 on:
+  # Every push to main, not just those that touch the site: a run that finds main has moved on
+  # leaves publishing to the newer run, so a newer run must always follow.
   push:
     branches: [main]
-    paths:
-      - apps/site/**
-      - assets/icon.svg
-      - apps/mobile/assets/icon.png
-      - .github/workflows/site.yml
   workflow_dispatch:
 permissions:
   contents: read
@@ -56,8 +53,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version-file: .node-version
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile --filter @polso/site
+      # No dependency cache: other jobs write it after running the whole repo's dependencies.
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter @polso/site
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: site
@@ -68,13 +65,13 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "::warning::The cloudflare-pages environment has no deploy token yet. Nothing published."
-            exit 0
+            echo "::error::The cloudflare-pages environment has no deploy token or account ID."
+            exit 1
           fi
           # A run that waited in the queue must not publish over a newer revision.
           tip="$(git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" | cut -f1)"
           if [ "$tip" != "$GITHUB_SHA" ]; then
-            echo "$GITHUB_SHA is no longer the tip of $GITHUB_REF ($tip). Skipping."
+            echo "::warning::$GITHUB_SHA is no longer the tip of $GITHUB_REF ($tip). The newer run publishes."
             exit 0
           fi
           pnpm --filter @polso/site exec wrangler pages deploy ../../site-dist \

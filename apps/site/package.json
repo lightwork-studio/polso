@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node build.mts"
+    "build": "node build.mts",
+    "typecheck": "tsc -p ."
   },
   "devDependencies": {
     "wrangler": "4.158.0"

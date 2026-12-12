@@ -41,7 +41,7 @@
       <section aria-labelledby="health">
         <h2 id="health">Health access</h2>
         <ul>
-          <li>Polso only reads Health data. Choose which types it may read when it asks, or later in Settings, under Privacy &amp; Security, Health, Polso.</li>
+          <li>Polso only reads Health data. Choose which types it may read when it asks, or later in Settings, under Health, Data Access &amp; Devices, Polso.</li>
           <li>iOS doesn’t tell apps which types you declined, so Polso shows a declined type and an empty one the same way, as No data.</li>
         </ul>
       </section>
@@ -67,8 +67,8 @@
       <section aria-labelledby="delete">
         <h2 id="delete">Deleting your data</h2>
         <ul>
-          <li>Polso keeps no copy of your Health data on your iPhone: it reads from Health when asked. Deleting the app removes its tokens, the server address and its settings.</li>
-          <li>To delete your server’s copy, choose <strong>Erase its copy and unpair</strong> in the Server tab, or run <code>polso-server admin erase --yes</code> on the server.</li>
+          <li>Polso keeps no copy of your Health data on your iPhone: it reads from Health when asked. Deleting the app stops it sending or serving anything, but iOS may keep its tokens: if you install it again, make a new agent token to lock out agents that had the old one.</li>
+          <li>To delete your server’s copy, choose <strong>Erase its copy and unpair</strong> in the Server tab. On the server, run <code>polso-server admin devices revoke --all</code>, then <code>polso-server admin erase --yes</code>: erasing alone leaves your iPhone paired, and it sends everything again on its next sync.</li>
           <li>I don’t hold any of your data, so there is no account to delete. The <a href="./privacy.html">privacy policy</a> explains what goes where.</li>
         </ul>
       </section>

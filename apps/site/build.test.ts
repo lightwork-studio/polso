@@ -23,7 +23,7 @@ afterEach(async () => {
 function references(html: string) {
   return Array.from(html.matchAll(/<(\w+)\b[^>]*?\b(href|src)="([^"]+)"[^>]*>/g))
     .filter(([element]) => !element.includes('rel="canonical"'))
-    .map(([, tag, , value]) => ({ tag, value }));
+    .map(([, tag = "", , value = ""]) => ({ tag, value }));
 }
 
 it("publishes every page, and every local link and asset resolves in the output", async () => {
@@ -53,7 +53,12 @@ it("loads nothing from other sites, as the privacy policy says", async () => {
   const output = await build();
   for (const page of pages) {
     const html = await readFile(join(output, page), "utf8");
-    expect(html).not.toMatch(/<script\b/);
+    expect(html).not.toMatch(/<(script|style|iframe|object|embed|base)\b|http-equiv|srcset=/i);
+    // Outside links and the canonical address, no tag names another site or a CSS resource.
+    for (const [element] of html.matchAll(/<[a-z][^>]*>/gi)) {
+      if (/^<a\b/i.test(element) || element.includes('rel="canonical"')) continue;
+      expect(element, `${page} names another site`).not.toMatch(/\/\/|url\(|@import/i);
+    }
     for (const { tag, value } of references(html)) {
       if (tag === "a") continue;
       expect(value, `${page} loads ${value} on <${tag}>`).toMatch(/^\.\//);
