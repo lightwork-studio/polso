@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { clockInZone } from "../src/sync/zone";
 
 const zone = process.env.TZ;
@@ -7,6 +7,7 @@ const setClock = (tz: string) => {
 };
 
 afterEach(() => {
+  vi.restoreAllMocks();
   if (zone === undefined) delete process.env.TZ;
   else process.env.TZ = zone;
 });
@@ -37,5 +38,21 @@ describe("clock and zone", () => {
 
   it("assumes agreement when Intl can't read the zone", () => {
     expect(clockInZone("Not/AZone", new Date())).toBe(true);
+  });
+
+  it("assumes agreement when Intl gets even UTC wrong, as with a 12-hour clock", () => {
+    setClock("Europe/Berlin");
+    const formatToParts = Intl.DateTimeFormat.prototype.formatToParts;
+    // An Intl that ignores hourCycle: 15:30 comes back as 3:30.
+    vi.spyOn(Intl.DateTimeFormat.prototype, "formatToParts").mockImplementation(function (
+      this: Intl.DateTimeFormat,
+      date,
+    ) {
+      return formatToParts
+        .call(this, date)
+        .map((p) => (p.type === "hour" ? { ...p, value: String(Number(p.value) % 12) } : p));
+    });
+    expect(clockInZone("Europe/Berlin", new Date("2026-11-27T14:30:00.000Z"))).toBe(true);
+    expect(clockInZone("Asia/Tokyo", new Date("2026-11-27T14:30:00.000Z"))).toBe(true);
   });
 });

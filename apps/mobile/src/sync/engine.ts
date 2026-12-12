@@ -240,6 +240,7 @@ export class SyncEngine {
    * say where a type's history starts, the zone stays as it was and the next run tries again.
    * So it does while the new zone's name and the clock's days disagree: this run's days are
    * still the old zone's, and saving the new zone with them would leave nothing to resend later.
+   * Without a zone kept yet, an empty one stands in, so the next run that agrees resends.
    */
   private async checkZone(
     types: readonly HealthType[],
@@ -248,7 +249,11 @@ export class SyncEngine {
   ): Promise<void> {
     const zone = this.source.timeZone();
     const { statsZone, anchors } = state();
-    if (statsZone === zone || !this.source.inZone(zone, this.now())) return;
+    if (statsZone === zone) return;
+    if (!this.source.inZone(zone, this.now())) {
+      if (statsZone === undefined) await save({ ...state(), statsZone: "" });
+      return;
+    }
     // Without a zone yet (a first sync, or state from before zones were kept) the statistics
     // still to go are in this zone already.
     let statsOwed = state().statsOwed;
@@ -302,9 +307,12 @@ export class SyncEngine {
       // anchor could pass records that granting access later would reveal.
       if (fresh && records === 0 && changes.deleted.length === 0) break;
       let statsOwed = state().statsOwed;
-      if (firstTime && type.kind === "quantity" && days) {
+      if (firstTime && type.kind === "quantity" && (days || changes.deleted.length > 0)) {
+        // Deletions name no days, so what's owed reaches back over the recent ones too: after a
+        // run cut short, it may start at a later range than the type's first day.
+        const [from] = this.statsRange(days, changes.deleted.length > 0);
         const owed = statsOwed?.[type.id];
-        if (owed === undefined || days[0] < owed) statsOwed = { ...statsOwed, [type.id]: days[0] };
+        if (owed === undefined || from < owed) statsOwed = { ...statsOwed, [type.id]: from };
       }
       await save({
         ...state(),

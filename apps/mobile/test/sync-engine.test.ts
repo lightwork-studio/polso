@@ -260,6 +260,26 @@ describe("sync engine", () => {
     expect(store.state.statsOwed).toEqual({});
   });
 
+  it("resends recent days after a deletion while a type is partway through what it owes", async () => {
+    health.typeList = [STEPS];
+    const recent = sample(2, STEPS, "2026-11-20");
+    health.add(STEPS, [sample(1, STEPS, "2018-09-05"), recent]);
+    const [first] = dayRanges("2018-09-05", "2026-11-29");
+    // The first range ends 2026-11-21, within the recent days.
+    expect(first?.[1]).toBe("2026-11-21");
+    // Characteristics, the batch and the first range go through: owed from 2026-11-22.
+    server.failAfter = 3;
+    await expect(engine().run()).rejects.toThrow("offline");
+    expect(store.state.statsOwed).toEqual({ [STEPS.id]: "2026-11-22" });
+    server.failAfter = undefined;
+    health.statsCalls = [];
+    health.add(STEPS, [], [recent.id]);
+    await engine().run();
+    // The deleted record's day is sent again, with the rest of the recent days.
+    expect(health.statsCalls).toEqual([[STEPS.id, "sum", "2026-11-14", "2026-11-29"]]);
+    expect(store.state.statsOwed).toEqual({});
+  });
+
   it("gets through a long type and the ones after it over several short wakes", async () => {
     health.typeList = [HEART, STEPS];
     health.add(HEART, [sample(1, HEART, "2010-01-01"), sample(2, HEART, "2026-11-26")]);
@@ -500,6 +520,20 @@ describe("time zone changes", () => {
     expect(health.statsCalls).toEqual([]);
     // Once the clock catches up, the resend happens in the new zone's days.
     health.clockZone = undefined;
+    await engine().run();
+    expect(store.state.statsZone).toBe("Asia/Tokyo");
+    expect(health.statsCalls).toEqual([[STEPS.id, "sum", "2026-11-18", "2026-11-29"]]);
+  });
+
+  it("resends later when the first run's clock lagged behind the zone's name", async () => {
+    health.add(STEPS, [sample(1, STEPS, "2026-11-20")]);
+    // A first sync whose days are still Berlin's while Intl already names Tokyo.
+    health.zone = "Asia/Tokyo";
+    health.clockZone = "Europe/Berlin";
+    await engine().run();
+    expect(store.state.statsZone).toBe("");
+    health.clockZone = undefined;
+    health.statsCalls = [];
     await engine().run();
     expect(store.state.statsZone).toBe("Asia/Tokyo");
     expect(health.statsCalls).toEqual([[STEPS.id, "sum", "2026-11-18", "2026-11-29"]]);
