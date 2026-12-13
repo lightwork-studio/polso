@@ -70,7 +70,7 @@ export interface SyncState {
   /**
    * Quantity types whose daily statistics are still owed for their whole history, from the
    * earliest day seen: sent after a type's first full pass, and kept until they are, so a run
-   * that stops partway sends them next time.
+   * that stops partway sends them next time. It moves on as each range of days is sent.
    */
   readonly statsOwed?: Readonly<Record<string, string>>;
   /**
@@ -295,9 +295,12 @@ export class SyncEngine {
       // anchor could pass records that granting access later would reveal.
       if (fresh && records === 0 && changes.deleted.length === 0) break;
       let statsOwed = state().statsOwed;
-      if (firstTime && type.kind === "quantity" && days) {
+      if (firstTime && type.kind === "quantity" && (days || changes.deleted.length > 0)) {
+        // Deletions name no days, so what's owed reaches back over the recent ones too: after a
+        // run cut short, it may start at a later range than the type's first day.
+        const [from] = this.statsRange(days, changes.deleted.length > 0);
         const owed = statsOwed?.[type.id];
-        if (owed === undefined || days[0] < owed) statsOwed = { ...statsOwed, [type.id]: days[0] };
+        if (owed === undefined || from < owed) statsOwed = { ...statsOwed, [type.id]: from };
       }
       await save({
         ...state(),
@@ -310,21 +313,34 @@ export class SyncEngine {
     if (owed !== undefined) {
       // A little past today too, so days an earlier zone ran ahead into are replaced.
       const until = addDays(this.source.dayOf(this.now()), ZONE_MARGIN_DAYS);
-      await this.sendStats(type, [owed, until], send);
+      // What's owed moves on after each range, so a run cut short (a background wake lasts about
+      // 25 seconds) goes on from there next time instead of starting the type over.
+      await this.sendStats(type, [owed, until], send, async (end) => {
+        if (end < until) {
+          await save({
+            ...state(),
+            statsOwed: { ...state().statsOwed, [type.id]: addDays(end, 1) },
+          });
+        }
+      });
       const { [type.id]: _sent, ...rest } = state().statsOwed ?? {};
       await save({ ...state(), statsOwed: rest });
     }
   }
 
-  /** Sends a quantity type's daily statistics for a range, one slice per upload. */
+  /**
+   * Sends a quantity type's daily statistics for a range, one slice per upload: range by range,
+   * every statistic of one range before the next, calling `sent` after each range.
+   */
   private async sendStats(
     type: HealthType,
     [from, to]: [string, string],
     send: (changes: Upload) => Promise<void>,
+    sent?: (end: string) => Promise<void>,
   ): Promise<void> {
     const unit = agentUnit(type);
-    for (const statistic of statisticsFor(type)) {
-      for (const [start, end] of dayRanges(from, to)) {
+    for (const [start, end] of dayRanges(from, to)) {
+      for (const statistic of statisticsFor(type)) {
         const values = await this.source.dailyStats(type, statistic, start, end);
         await send({
           dailyStats: [
@@ -339,6 +355,7 @@ export class SyncEngine {
           ],
         });
       }
+      await sent?.(end);
     }
   }
 
