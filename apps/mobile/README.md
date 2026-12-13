@@ -48,10 +48,12 @@ reachable. Polso Preview runs on its own: the **Preflight** workflow ships every
 
 It runs only in `lightwork-studio/polso`, only for CI runs of pushes to `main`, and only while
 `POLSO_PREFLIGHT_ENABLED` is `true` in the `polso-preflight` environment, which holds the
-Expo token, the App Store Connect key and the update signing key. `scripts/preflight.sh` does the work, and
-`scripts/preflight-config.mts` refuses to ship until the app is linked to its EAS project, its
-App Store Connect record and a TestFlight group. To stop shipping, set the switch to `false`. To
-roll back an update, republish the previous one with `eas update:republish`.
+Expo token, the App Store Connect key and the update signing key. `scripts/preflight.sh` does
+the work, and `scripts/preflight-config.mts` refuses to ship until the app is linked to its EAS
+project, its App Store Connect record and a TestFlight group. To stop shipping, set the switch to
+`false`. To roll back an update, revert its commit on `main`: preflight publishes the result as a
+new signed update. `eas update:republish` signs the update again, so it works only with the
+private key (`--private-key-path`).
 
 Polso Preview has its own bundle ID, so it asks for Health access again and pairs with your
 server separately from Polso Dev.
