@@ -81,7 +81,9 @@ it is pointed at, so signing can't protect it, and its dev server would need the
   `scripts/eas-no-server-env.cjs`, which makes eas-cli fail whenever EAS returns any, so a
   variable added with the token can't run code next to the key or change what gets signed.
 - **What it doesn't cover:** the publish steps run the app's dependencies (eas-cli, Metro, the
-  native build), which could copy the key; the lockfile pins them. Someone with the Expo token can
+  native build), which could copy the key. The lockfile pins most of them, but `eas build --local`
+  downloads `eas-cli-local-build-plugin` at the version eas-cli names, with dependencies the
+  lockfile doesn't pin. Someone with the Expo token can
   still serve an older update that preflight signed, and builds made before the certificate keep
   running unsigned updates.
 - **Each variant chooses its certificate:** a linked variant that isn't the dev client must set

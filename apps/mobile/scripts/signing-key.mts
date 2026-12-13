@@ -10,11 +10,11 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { committedConfig } from "./preflight-config.mts";
 
-// eas update checks the certificate and key with this library before it signs; preflight runs the
-// same check, so a certificate it would refuse is never built into a binary first. It is a
-// dependency of expo-updates, not of the app.
+// eas update checks the certificate and key with this library before it signs; preflight runs
+// eas-cli's own copy of the check, so a certificate it would refuse is never built into a binary
+// first.
 const require = createRequire(import.meta.url);
-const codeSigning = createRequire(require.resolve("expo-updates/package.json"))(
+const codeSigning = createRequire(require.resolve("eas-cli/package.json"))(
   "@expo/code-signing-certificates",
 );
 
