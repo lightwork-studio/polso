@@ -58,21 +58,23 @@ server separately from Polso Dev.
 
 ### Signed updates
 
-Every variant that takes over-the-air updates, Polso Preview today, embeds the code-signing
+Polso Preview, the only variant that takes over-the-air updates today, embeds the code-signing
 certificate in [`certs/certificate.pem`](certs/certificate.pem) and runs only updates signed with
 its private key ([expo-updates code signing](https://docs.expo.dev/eas-update/code-signing/)). An
 update anyone else publishes to its channel, even with the project's Expo token, is rejected and
 the app keeps the update it has. Polso Dev is left out: a dev client runs whatever JavaScript it is
 pointed at, so signing can't protect it, and its dev server would need the private key.
 
-- **The key** is one RSA key pair for all variants. Its private key is the
-  `EXPO_UPDATES_SIGNING_KEY_BASE64` secret (base64 of the PEM file, on one line) of each GitHub
-  environment that publishes updates, today `polso-preflight`. Only the workflow steps that run
-  `scripts/preflight.sh` get it. The script takes it out of the environment, refuses to start
-  when it is missing or doesn't match the certificate (`scripts/signing-key.mts`), and writes it
-  to a file outside the project only while `eas update` runs with `--private-key-path`. It is
-  never committed; a new environment that publishes updates, such as a production release,
-  gets the same secret from the infrastructure that manages its environments.
+- **The key** is an RSA key pair. Its private key is the `EXPO_UPDATES_SIGNING_KEY_BASE64`
+  secret (base64 of the PEM file, on one line) of the GitHub environment that publishes updates,
+  today only `polso-preflight`. Only the workflow steps that run `scripts/preflight.sh` get it.
+  The script takes it out of the environment, refuses to start when it is missing or doesn't
+  match the certificate (`scripts/signing-key.mts`), and writes it to a file outside the project
+  only while `eas update` runs with `--private-key-path`. It is never committed, and the
+  infrastructure that manages the environments puts it there. Polso, the App Store app, takes no
+  updates yet. When it does, it either embeds this certificate or gets its own certificate with a
+  key only its release environment holds; that choice has to be made before its first build,
+  since the certificate is built into the binary.
 - **The checks:** `scripts/preflight-config.mts` and a test refuse a variant that takes updates
   without a valid certificate, and `eas update` refuses to publish for a certificate without a key.
 - **Builds made before the certificate** run unsigned updates for their own runtime version. The

@@ -65,7 +65,7 @@ it("signs every build profile that takes updates, except the dev client", () => 
   expect(signed).toContain("preview");
 });
 
-it("gives every signed variant the one certificate, so one key signs for all of them", () => {
+it("gives the preview the committed certificate and refuses it without one", () => {
   vi.stubEnv("POLSO_APP_VARIANT", "preview");
   expect(resolve({ config: base }).updates).toMatchObject({
     codeSigningCertificate: "./certs/certificate.pem",
