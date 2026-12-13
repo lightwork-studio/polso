@@ -77,7 +77,8 @@ fi
 if [ "$mode" = ota ]; then
   for other in $(git tag --list 'v*' --merged refs/remotes/origin/main); do
     if [[ "$other" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] &&
-      ! git merge-base --is-ancestor "refs/tags/$other^{commit}" "$tag_commit"; then
+      { ! git merge-base --is-ancestor "refs/tags/$other^{commit}" "$tag_commit" ||
+        [ "$(printf '%s\n%s\n' "${other#v}" "${tag#v}" | sort -V | tail -n 1)" != "${tag#v}" ]; }; then
       echo "$other is a later release than $tag: fixes go only to the newest release on main. Once $other is approved, set POLSO_APPROVED_STORE_TAG to it." >&2
       exit 1
     fi
@@ -173,22 +174,24 @@ if [ "$mode" = ota ]; then
     exit 1
   fi
   # Runs finish in the order they were approved, and old runs can be re-run: never let an older
-  # fix replace a newer one on people's phones. Each update's message names its commit; an update
-  # for this runtime that doesn't was published outside this workflow and needs a look first.
-  latest="$(eas update:list --branch production --json --non-interactive |
-    RUNTIME="$runtime" node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{
-      const groups=JSON.parse(s||"{}").currentPage??[];
-      const newest=groups.find(g=>g.runtimeVersion===process.env.RUNTIME);
-      if(!newest){console.log("none");return}
-      const named=/\] v[0-9]+\.[0-9]+\.[0-9]+ ([0-9a-f]{40})( |$)/.exec(newest.message??"");
-      console.log(named?named[1]:"unknown")})')"
-  if [ "$latest" = unknown ]; then
-    echo "The newest update for runtime $runtime wasn't published by this workflow; check it before publishing over it." >&2
-    exit 1
-  fi
-  if [ "$latest" != none ] && ! git merge-base --is-ancestor "$latest" "$commit"; then
-    echo "The live update is from $latest, which $short doesn't include: publish a newer fix, or roll back with eas update:republish." >&2
-    exit 1
+  # fix replace a newer one on people's phones. EAS records each update's commit, and a republish
+  # (a rollback) keeps the commit of the update it repeats.
+  live_group="$(eas update:list --branch production --runtime-version "$runtime" --limit 1 \
+    --json --non-interactive |
+    node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{
+      console.log((JSON.parse(s||"{}").currentPage??[])[0]?.group??"")})')"
+  if [ -n "$live_group" ]; then
+    live="$(eas update:view "$live_group" --json --non-interactive |
+      node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{
+        console.log((JSON.parse(s||"[]")[0]??{}).gitCommitHash??"")})')"
+    if [[ ! "$live" =~ ^[0-9a-f]{40}$ ]]; then
+      echo "The live update for runtime $runtime ($live_group) names no commit; check it before publishing over it." >&2
+      exit 1
+    fi
+    if ! git merge-base --is-ancestor "$live" "$commit"; then
+      echo "The live update is from $live, which $short doesn't include: publish a newer fix, or roll back with eas update:republish." >&2
+      exit 1
+    fi
   fi
   printf '%s' "$signing_key" | node scripts/signing-key.mts "$work/private-key.pem"
   eas update --channel production --platform ios --environment production \

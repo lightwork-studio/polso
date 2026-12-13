@@ -106,8 +106,10 @@ admits `main` alone, and waits for the maintainer's approval on every run, with 
   (later releases with the same runtime would take the fix too), the fix has the approved
   release's runtime version (a fix that changes the native layer needs a new release), a store
   build with that runtime exists, and the live update for it is from an earlier commit (an old run
-  never takes people back; roll back with `eas update:republish` instead). Fixes must stay within
-  what App Review approved.
+  never takes people back; roll back with `eas update:republish` instead, which keeps the commit
+  of the update it repeats). Fixes must stay within what App Review approved. Older releases
+  with the same runtime take the fix too. A later release tag blocks fixes until it is approved
+  and named in `POLSO_APPROVED_STORE_TAG`, or deleted.
 
 `scripts/release-store.sh` does the work, and `scripts/release-config.mts` refuses to release
 until the app is linked to its EAS project and its App Store Connect record. To stop releasing,

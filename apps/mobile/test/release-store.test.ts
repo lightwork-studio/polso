@@ -37,7 +37,7 @@ function throwawayPair() {
 }
 const base64 = (pem: string) => Buffer.from(pem).toString("base64");
 
-// Stands in for pnpm and \`pnpm exec eas\`: records each call with what it could see, and answers
+// Stands in for pnpm and pnpm exec eas: records each call with what it could see, and answers
 // like EAS. A checkout's runtime version is the content of its runtime.txt, if it has one.
 const FAKE_PNPM = `#!/usr/bin/env node
 const fs = require("node:fs");
@@ -57,8 +57,16 @@ fs.appendFileSync(process.env.TEST_CALLS, JSON.stringify(call) + "\\n");
 if (command === "env:exec") {
   console.log(JSON.stringify({ runtimeVersion: runtime }));
 } else if (command === "update:list") {
-  if (flag("--branch") !== "production") process.exit(2);
-  console.log(process.env.TEST_UPDATES ?? '{"currentPage":[]}');
+  // The shape eas-cli 27 prints: the message is formatted for display, the commit isn't in it.
+  if (flag("--branch") !== "production" || flag("--limit") !== "1") process.exit(2);
+  const live = process.env.TEST_LIVE_COMMIT;
+  const current = live !== undefined && flag("--runtime-version") === "native-runtime";
+  console.log(JSON.stringify({ name: "production", currentPage: current ? [{ group: "group-1",
+    runtimeVersion: "native-runtime", message: '"v1.2.3 fix" (1 hour ago by ci (robot))' }] : [] }));
+} else if (command === "update:view") {
+  if (rest[0] !== "group-1" || !rest.includes("--json")) process.exit(2);
+  const live = process.env.TEST_LIVE_COMMIT || null;
+  console.log(JSON.stringify([{ group: "group-1", runtimeVersion: "native-runtime", gitCommitHash: live }]));
 } else if (command === "build:list") {
   if (flag("--fingerprint-hash") !== "native-runtime") { console.log("[]"); process.exit(0); }
   const uploaded = fs.existsSync(process.env.TEST_CALLS + ".uploaded");
@@ -277,35 +285,23 @@ it.skipIf(process.platform === "win32")(
       git("commit", "-q", "--allow-empty", "-m", "Fix");
       const fix = git("rev-parse", "HEAD");
       git("update-ref", "refs/remotes/origin/main", "HEAD");
-      const live = (message: string) =>
-        JSON.stringify({
-          currentPage: [
-            { runtimeVersion: "older-runtime", message: "[Dec 01 10:00 by robot] anything" },
-            {
-              runtimeVersion: "native-runtime",
-              message: `[Dec 13 10:00 by robot: 1a2b..., runtimeVersion: native-runtime] ${message}`,
-            },
-          ],
-        });
-
-      // Over the release itself or an earlier fix, a fix publishes.
+      // Over the release itself or an earlier fix (also one republished as a rollback, which
+      // keeps its commit), a fix publishes.
       for (const earlier of [tagCommit, fix]) {
-        const ota = release("ota", {
-          TEST_BUILDS: finished,
-          TEST_UPDATES: live(`v1.2.3 ${earlier} Earlier`),
-        });
+        const ota = release("ota", { TEST_BUILDS: finished, TEST_LIVE_COMMIT: earlier });
         expect(ota.status, ota.stderr).toBe(0);
+        expect(ota.calls.map((call) => call.command)).toContain("update:view");
       }
-      // Over a newer fix (a re-run of an old dispatch), or an update this workflow didn't
-      // publish, it doesn't.
+      // Over a newer fix (a re-run of an old dispatch), or an update that names no commit, it
+      // doesn't.
       git("commit", "-q", "--allow-empty", "-m", "Newer fix");
       const newer = git("rev-parse", "HEAD");
       git("reset", "-q", "--hard", fix);
-      for (const [message, refusal] of [
-        [`v1.2.3 ${newer} Newer fix`, `The live update is from ${newer}`],
-        ["published by hand", "wasn't published by this workflow"],
+      for (const [live, refusal] of [
+        [newer, `The live update is from ${newer}`],
+        ["", "names no commit"],
       ] as const) {
-        const refused = release("ota", { TEST_BUILDS: finished, TEST_UPDATES: live(message) });
+        const refused = release("ota", { TEST_BUILDS: finished, TEST_LIVE_COMMIT: live });
         expect(refused.status, refusal).toBe(1);
         expect(refused.stderr).toContain(refusal);
         expect(refused.calls.map((call) => call.command)).not.toContain("update");
@@ -315,12 +311,15 @@ it.skipIf(process.platform === "win32")(
       // a fix on top of it is not a fix for the approved release.
       // A later release with the same runtime (only JavaScript changed) would take every fix meant
       // for the approved one, so fixes wait until it is approved and named.
-      git("tag", "v1.3.0");
-      const later = release("ota", { TEST_BUILDS: finished });
-      expect(later.status).toBe(1);
-      expect(later.stderr).toContain("v1.3.0 is a later release than v1.2.3");
-      expect(later.calls).toEqual([]);
-      git("tag", "-d", "v1.3.0");
+      // Later by history or by version number: a higher version tagged on an older commit counts.
+      for (const target of ["HEAD", tagCommit]) {
+        git("tag", "v1.3.0", target);
+        const later = release("ota", { TEST_BUILDS: finished });
+        expect(later.status, target).toBe(1);
+        expect(later.stderr).toContain("v1.3.0 is a later release than v1.2.3");
+        expect(later.calls).toEqual([]);
+        git("tag", "-d", "v1.3.0");
+      }
 
       writeFileSync(join(cwd, "runtime.txt"), "new-native-runtime\n");
       git("add", "runtime.txt");
