@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -184,14 +184,15 @@ it("hands the signing key only to the workflow steps that run preflight.sh", () 
   for (const step of holders) expect(step).toMatch(/^\s*(run: )?\.\/scripts\/preflight\.sh$/m);
   // Each is a step's env entry (ten spaces in), not a job's or the workflow's, which would hand
   // it to checkout and pnpm install too; and no expression hands over every secret at once.
-  const lines = workflow.split("\n").filter((line) => line.includes("EXPO_UPDATES_SIGNING_KEY"));
+  // GitHub expressions ignore case, so the checks do too.
+  const lines = workflow.split("\n").filter((line) => /expo_updates_signing_key/i.test(line));
   expect(lines).toHaveLength(2);
   for (const line of lines) {
     expect(line).toMatch(
       /^ {10}EXPO_UPDATES_SIGNING_KEY_BASE64: \$\{\{ secrets\.EXPO_UPDATES_SIGNING_KEY_BASE64 \}\}$/,
     );
   }
-  expect(workflow).not.toMatch(/toJSON\(\s*secrets|secrets\[/);
+  expect(workflow).not.toMatch(/tojson\(\s*secrets|secrets\s*\[|secrets:\s*inherit/i);
 });
 
 it("refuses a certificate eas update would refuse, before anything is built with it", () => {
@@ -319,7 +320,7 @@ it("makes eas-cli refuse variables set on EAS", () => {
   expect(results.slice(0, 4)).toEqual(["ok []", "ok []", "ok []", "ok []"]);
   for (const refused of results.slice(4)) {
     expect(refused).toMatch(
-      /^refused EAS has environment variables for this project \(NODE_OPTIONS\)/,
+      /^refused EAS has environment variables for this project or account \(NODE_OPTIONS\)/,
     );
   }
 });
@@ -355,6 +356,19 @@ it("loads the guard into the installed eas-cli, and every eas call in preflight.
   );
   expect(probe.status, probe.stderr).toBe(0);
   expect(JSON.parse(probe.stdout)).toEqual({ copies: 1, guarded: true });
+
+  // Nothing else in eas-cli asks EAS for variables: every GraphQL selection of them is in the
+  // query the guard wraps, so an eas-cli that reads them another way fails here.
+  const build = fileURLToPath(new URL("node_modules/eas-cli/build/", mobile));
+  const selecting = readdirSync(build, { recursive: true, encoding: "utf8" })
+    .filter((file) => file.endsWith(".js"))
+    .filter((file) =>
+      /environmentVariables(IncludingSensitive)?\s*[({]/.test(
+        readFileSync(join(build, file), "utf8"),
+      ),
+    )
+    .map((file) => file.replaceAll("\\", "/"));
+  expect(selecting).toEqual(["graphql/queries/EnvironmentVariablesQuery.js"]);
 
   // An eas-cli whose queries changed stops the guard from loading rather than slipping past it.
   const changed = spawnSync(

@@ -42,7 +42,7 @@ for (const name of READERS) {
     if (Array.isArray(variables) && variables.length === 0) return variables;
     const names = Array.isArray(variables) ? variables.map((variable) => variable?.name) : [];
     throw new Error(
-      `EAS has environment variables for this project (${names.join(", ") || "unreadable"}). ` +
+      `EAS has environment variables for this project or account (${names.join(", ") || "unreadable"}). ` +
         "Polso's release runs take none: delete them with `eas env:delete`, or move build " +
         "settings to eas.json.",
     );
