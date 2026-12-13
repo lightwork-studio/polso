@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="description" content="Get help with Polso: contact, agent access, your server, deleting data and reporting problems." />
+    <title>Support · Polso</title>
+    <link rel="canonical" href="https://polso.timweb.app/support" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="nav shell">
+      <a class="brand" href="./index.html" aria-label="Polso home">
+        <img src="./icon.svg" width="34" height="34" alt="" />
+        <span>Polso</span>
+      </a>
+      <nav class="nav-links" aria-label="Pages">
+        <a href="./privacy.html">Privacy</a>
+        <a href="./support.html" aria-current="page">Support</a>
+        <a href="./impressum.html">Legal notice</a>
+      </nav>
+    </header>
+
+    <main id="main" class="shell" tabindex="-1">
+      <p class="kicker">Help with Polso</p>
+      <h1>Support</h1>
+      <p class="lede">
+        Questions, problems or ideas: email <!--email_off--><a href="mailto:support@timweb.app">support@timweb.app</a><!--/email_off-->.
+        Polso is made by one person, so an answer can take a few days.
+      </p>
+      <p>
+        It helps to include Polso’s version, your iPhone model and iOS version, and what you did
+        before the problem appeared. Please don’t send Health data, tokens or pairing links.
+      </p>
+
+      <section aria-labelledby="health">
+        <h2 id="health">Health access</h2>
+        <ul>
+          <li>Polso only reads Health data. Choose which types it may read when it asks, or later in Settings, under Health, Data Access &amp; Devices, Polso.</li>
+          <li>iOS doesn’t tell apps which types you declined, so Polso shows a declined type and an empty one the same way, as No data.</li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="agents">
+        <h2 id="agents">Agent access on your iPhone</h2>
+        <ul>
+          <li>Switch it on in the Agents tab. Polso then answers agents on your network while it’s open and in front, and stops when you leave it.</li>
+          <li>Every agent needs the token shown there. <strong>New token</strong> locks out every agent that had the old one.</li>
+          <li>Requests travel unencrypted, so use agent access on your own Wi-Fi or through Tailscale.</li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="server">
+        <h2 id="server">Your server</h2>
+        <ul>
+          <li>Pair Polso with a Polso server you run by opening a link from <code>polso-server admin pair</code> on your iPhone. Polso only pairs with https servers, and shows the server’s name before you confirm.</li>
+          <li>Polso syncs when you open it, and in the background when Health has new data. iOS decides when it wakes Polso, and Health data can’t be read while the phone is locked.</li>
+          <li>The <a href="https://github.com/lightwork-studio/polso/blob/main/apps/server/README.md">server guide</a> covers installing, pairing and adding agents.</li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="delete">
+        <h2 id="delete">Deleting your data</h2>
+        <ul>
+          <li>Polso keeps no copy of your Health data on your iPhone: it reads from Health when asked. Deleting the app stops it sending or serving anything, but iOS may keep its tokens: if you install it again, make a new agent token to lock out agents that had the old one.</li>
+          <li>To delete your server’s copy, choose <strong>Erase its copy and unpair</strong> in the Server tab. On the server, run <code>polso-server admin devices revoke --all</code>, then <code>polso-server admin erase --yes</code>: erasing alone leaves your iPhone paired, and it sends everything again on its next sync.</li>
+          <li>I don’t hold any of your data, so there is no account to delete. The <a href="./privacy.html">privacy policy</a> explains what goes where.</li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="problems">
+        <h2 id="problems">Reporting a problem</h2>
+        <ul>
+          <li>Email me, or open an issue in Polso’s <a href="https://github.com/lightwork-studio/polso/issues">public repository</a>. Issues are public, so leave out personal details and Health data.</li>
+          <li>Report security vulnerabilities privately, as the <a href="https://github.com/lightwork-studio/polso/blob/main/SECURITY.md">security policy</a> describes.</li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="foot shell">
+      <span>Polso · Apple Health for your AI agents</span>
+      <nav class="foot-links" aria-label="Legal pages">
+        <a href="./privacy.html">Privacy</a>
+        <a href="./support.html">Support</a>
+        <a href="./impressum.html">Legal notice</a>
+        <a href="https://github.com/lightwork-studio/polso/tree/main">Source</a>
+      </nav>
+    </footer>
+  </body>
+</html>
