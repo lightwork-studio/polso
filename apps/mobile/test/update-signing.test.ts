@@ -183,3 +183,141 @@ it("hands the signing key only to the workflow steps that run preflight.sh", () 
   expect(holders).toHaveLength(2);
   for (const step of holders) expect(step).toMatch(/^\s*(run: )?\.\/scripts\/preflight\.sh$/m);
 });
+
+it("refuses a certificate eas update would refuse, before anything is built with it", () => {
+  // A self-signed certificate for the right key, but for TLS servers rather than code signing.
+  const forge = createRequire(
+    createRequire(require.resolve("expo-updates/package.json")).resolve(
+      "@expo/code-signing-certificates",
+    ),
+  )("node-forge");
+  const keyPair = codeSigning.generateKeyPair();
+  const certificate = forge.pki.createCertificate();
+  certificate.publicKey = keyPair.publicKey;
+  certificate.serialNumber = "01";
+  certificate.validity.notBefore = new Date(Date.now() - 60_000);
+  certificate.validity.notAfter = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  const name = [{ name: "commonName", value: "Polso test" }];
+  certificate.setSubject(name);
+  certificate.setIssuer(name);
+  certificate.setExtensions([
+    { name: "keyUsage", critical: true, digitalSignature: true },
+    { name: "extKeyUsage", serverAuth: true },
+  ]);
+  certificate.sign(keyPair.privateKey, forge.md.sha256.create());
+  const certificatePem = forge.pki.certificateToPem(certificate) as string;
+  const privateKeyPem = codeSigning.convertKeyPairToPEM(keyPair).privateKeyPEM as string;
+
+  expect(() => signingKeyFor(base64(privateKeyPem), certificatePem)).toThrow(
+    "eas update would refuse the code-signing certificate: X509v3 Extended Key Usage: Code Signing not present",
+  );
+});
+
+it("makes every variant that takes updates choose its certificate before it is linked", () => {
+  vi.stubEnv("POLSO_APP_VARIANT", "production");
+  // Unlinked, the App Store app takes no updates, so it needs no certificate yet.
+  expect(resolve({ config: base }).updates).toMatchObject({ enabled: false });
+  const production = resolve.variants.production;
+  production.projectId = "00000000-0000-4000-8000-000000000000";
+  try {
+    // Linked without a choice, it would otherwise run updates under someone else's key, or none.
+    expect(() => resolve({ config: base })).toThrow(
+      "Polso takes over-the-air updates but names no code-signing certificate.",
+    );
+    production.codeSigning = "app.json";
+    expect(updateSigningProblems(resolve({ config: base }))).toEqual([]);
+  } finally {
+    delete production.projectId;
+    delete production.codeSigning;
+  }
+});
+
+it("makes a new certificate a new runtime for the variants that embed it", () => {
+  const extraSources = (variant: string) => {
+    const result = spawnSync(
+      process.execPath,
+      ["-p", 'JSON.stringify(require("./fingerprint.config.js").extraSources)'],
+      {
+        cwd: fileURLToPath(mobile),
+        encoding: "utf8",
+        env: { ...process.env, POLSO_APP_VARIANT: variant },
+      },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    return JSON.parse(result.stdout);
+  };
+  // The fingerprint hashes the config, which names the certificate but not what is in it.
+  expect(extraSources("preview")).toEqual([
+    {
+      type: "file",
+      filePath: "certs/certificate.pem",
+      reasons: ["updatesCodeSigningCertificate"],
+    },
+  ]);
+  expect(existsSync(new URL(extraSources("preview")[0].filePath, mobile))).toBe(true);
+  // The dev client embeds none, so its runtime doesn't change with the certificate.
+  expect(extraSources("development")).toEqual([]);
+});
+
+// eas-cli hands variables set on EAS, which the Expo token can add, to every process it starts.
+// preflight.sh loads this guard into eas-cli so that every read of them fails unless there are none.
+const guard = fileURLToPath(new URL("scripts/eas-no-server-env.cjs", mobile));
+const easCli = fileURLToPath(new URL("node_modules/eas-cli/bin/run", mobile));
+
+it("makes eas-cli refuse variables set on EAS", () => {
+  // Stands in for EAS's answer, then loads the guard as preflight.sh does, and asks as eas-cli does.
+  const script = `
+    const { createRequire } = require("node:module");
+    const fromEas = createRequire(require.resolve("eas-cli/package.json", { paths: [process.cwd()] }));
+    const { EnvironmentVariablesQuery: query } = fromEas("./build/graphql/queries/EnvironmentVariablesQuery");
+    let answer = [];
+    query.byAppIdWithSensitiveAsync = async () => answer;
+    query.byAppIdAsync = async () => answer;
+    require(${JSON.stringify(guard)});
+    (async () => {
+      const results = [];
+      for (const next of [[], [{ name: "NODE_OPTIONS", value: "--import=evil" }]]) {
+        answer = next;
+        for (const method of ["byAppIdWithSensitiveAsync", "byAppIdAsync"]) {
+          const read = fromEas("./build/graphql/queries/EnvironmentVariablesQuery")
+            .EnvironmentVariablesQuery[method];
+          results.push(await read({}, { appId: "x", environment: "preview" }).then(
+            (value) => "ok " + JSON.stringify(value),
+            (error) => "refused " + error.message,
+          ));
+        }
+      }
+      console.log(JSON.stringify(results));
+    })();
+  `;
+  const result = spawnSync(process.execPath, ["-e", script], {
+    cwd: fileURLToPath(mobile),
+    encoding: "utf8",
+  });
+  expect(result.status, result.stderr).toBe(0);
+  const [emptySensitive, empty, sensitive, plain] = JSON.parse(result.stdout);
+  expect(emptySensitive).toBe("ok []");
+  expect(empty).toBe("ok []");
+  for (const refused of [sensitive, plain]) {
+    expect(refused).toMatch(
+      /^refused EAS has environment variables for this project \(NODE_OPTIONS\)/,
+    );
+  }
+});
+
+it("loads the guard into the installed eas-cli, and every eas call in preflight.sh goes through it", () => {
+  // Fails closed if eas-cli moves the query the guard wraps.
+  const version = spawnSync(process.execPath, ["--require", guard, easCli, "--version"], {
+    cwd: fileURLToPath(mobile),
+    encoding: "utf8",
+    env: { ...process.env, EAS_NO_VCS: "1" },
+  });
+  expect(version.status, version.stderr).toBe(0);
+  expect(version.stdout).toMatch(/eas-cli\/\d/);
+
+  const script = readFileSync(new URL("scripts/preflight.sh", mobile), "utf8");
+  expect(script).toContain(
+    'pnpm exec node --require "$PWD/scripts/eas-no-server-env.cjs" node_modules/eas-cli/bin/run "$@"',
+  );
+  expect(script).not.toMatch(/pnpm exec eas\b|npx eas\b/);
+});

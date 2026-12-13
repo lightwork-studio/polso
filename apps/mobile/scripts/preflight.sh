@@ -32,7 +32,11 @@ signing_key="${EXPO_UPDATES_SIGNING_KEY_BASE64:-}"
 unset ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID EXPO_UPDATES_SIGNING_KEY_BASE64
 
 # The lockfile pins eas-cli and everything it loads, since it runs with the release credentials.
-eas() { pnpm exec eas "$@"; }
+# Every eas command refuses variables set on EAS, which anyone with the Expo token can add and which
+# eas-cli would hand to the processes it starts here (scripts/eas-no-server-env.cjs).
+eas() {
+  pnpm exec node --require "$PWD/scripts/eas-no-server-env.cjs" node_modules/eas-cli/bin/run "$@"
+}
 
 # Runs finish in any order, and old runs can be re-run: only main's newest commit ships, so an
 # older bundle never replaces a newer one on testers' phones.

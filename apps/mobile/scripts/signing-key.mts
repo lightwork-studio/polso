@@ -4,10 +4,19 @@
 // Preview embeds. Given a path, it also writes the key there as PEM, readable by this user only,
 // for `eas update --private-key-path`. It never prints the key.
 // Run: `node scripts/signing-key.mts [key.pem] < key`.
-import { createPrivateKey, X509Certificate } from "node:crypto";
+import { createPrivateKey, createPublicKey, X509Certificate } from "node:crypto";
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { committedConfig } from "./preflight-config.mts";
+
+// eas update checks the certificate and key with this library before it signs; preflight runs the
+// same check, so a certificate it would refuse is never built into a binary first. It is a
+// dependency of expo-updates, not of the app.
+const require = createRequire(import.meta.url);
+const codeSigning = createRequire(require.resolve("expo-updates/package.json"))(
+  "@expo/code-signing-certificates",
+);
 
 /** The PEM private key in `base64` if it signs for `certificatePem`; throws otherwise. */
 export function signingKeyFor(base64: string, certificatePem: string | Buffer): string {
@@ -25,6 +34,19 @@ export function signingKeyFor(base64: string, certificatePem: string | Buffer): 
   }
   if (!new X509Certificate(certificatePem).checkPrivateKey(key)) {
     throw new Error("The update signing key doesn't match the app's code-signing certificate.");
+  }
+  try {
+    codeSigning.validateSelfSignedCertificate(
+      codeSigning.convertCertificatePEMToCertificate(certificatePem.toString()),
+      codeSigning.convertKeyPairPEMToKeyPair({
+        privateKeyPEM: pem,
+        publicKeyPEM: createPublicKey(key).export({ type: "spki", format: "pem" }).toString(),
+      }),
+    );
+  } catch (error) {
+    throw new Error(
+      `eas update would refuse the code-signing certificate: ${(error as Error).message}`,
+    );
   }
   return pem;
 }
