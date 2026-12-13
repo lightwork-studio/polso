@@ -304,6 +304,55 @@ describe("sync engine", () => {
     expect(wakes).toBeLessThanOrEqual(4);
   });
 
+  it("goes back for a record older than where what's owed had moved on to", async () => {
+    health.typeList = [HEART];
+    health.add(HEART, [sample(1, HEART, "2010-01-01"), sample(2, HEART, "2026-11-26")]);
+    const ranges = dayRanges("2010-01-01", "2026-11-29");
+    server.failAfter = 5;
+    await expect(engine().run()).rejects.toThrow("offline");
+    expect(store.state.statsOwed).toEqual({ [HEART.id]: ranges[1]?.[0] });
+    // An import brings in a record from before the first range.
+    server.failAfter = undefined;
+    health.statsCalls = [];
+    health.add(HEART, [sample(3, HEART, "2005-06-01")]);
+    await engine().run();
+    expect(health.statsCalls[0]).toEqual([HEART.id, "average", "2005-06-01", "2013-08-17"]);
+    expect(health.statsCalls.at(-1)?.[3]).toBe("2026-11-29");
+    expect(store.state.statsOwed).toEqual({});
+  });
+
+  it("starts what's owed over after a zone change partway through", async () => {
+    health.typeList = [HEART];
+    health.add(HEART, [sample(1, HEART, "2010-01-01"), sample(2, HEART, "2026-11-26")]);
+    server.failAfter = 5;
+    await expect(engine().run()).rejects.toThrow("offline");
+    server.failAfter = undefined;
+    health.statsCalls = [];
+    health.zone = "Asia/Tokyo";
+    await engine().run();
+    expect(store.state.statsZone).toBe("Asia/Tokyo");
+    expect(health.statsCalls[0]?.[2]).toBe("2009-12-30");
+    expect(health.statsCalls.at(-1)?.[3]).toBe("2026-11-29");
+    expect(store.state.statsOwed).toEqual({});
+  });
+
+  it("finishes what an older build saved as owed for a type's whole history", async () => {
+    health.add(STEPS, [sample(1, STEPS, "2018-09-05"), sample(2, STEPS, "2026-11-20")]);
+    // State from before progress was kept per range: the anchor is saved, the debt is from day one.
+    store.state = {
+      generation: "g1",
+      anchors: { [STEPS.id]: "2" },
+      statsOwed: { [STEPS.id]: "2018-09-05" },
+      statsZone: "Europe/Berlin",
+    };
+    await engine().run();
+    expect(health.statsCalls).toEqual(
+      dayRanges("2018-09-05", "2026-11-29").map(([from, to]) => [STEPS.id, "sum", from, to]),
+    );
+    expect(store.state.statsOwed).toEqual({});
+    expect(server.resets).toBe(0);
+  });
+
   it("sends everything again when the server names a new generation", async () => {
     health.add(STEPS, [sample(1, STEPS, "2026-11-20")]);
     await engine().run();
