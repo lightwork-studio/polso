@@ -1,0 +1,16 @@
+# Only what apps/server/Dockerfile copies.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.base.json
+!patches/
+!LICENSE.md
+!LICENSES/AGPL-3.0-only.txt
+!LICENSES/MPL-2.0.txt
+!packages/mcp/package.json
+!packages/mcp/tsconfig.json
+!packages/mcp/src/
+!apps/server/package.json
+!apps/server/tsconfig.json
+!apps/server/src/
