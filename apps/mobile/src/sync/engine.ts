@@ -60,11 +60,6 @@ export interface SyncSource {
   timeZone(): string;
   /** The local day of a time, as YYYY-MM-DD. */
   dayOf(date: Date): string;
-  /**
-   * Whether the local days dayOf gives are the days of `zone` at `date`. After the phone's zone
-   * changes, the zone's name and the clock's offset might update at different moments.
-   */
-  inZone(zone: string, date: Date): boolean;
 }
 
 export interface SyncState {
@@ -238,10 +233,6 @@ export class SyncEngine {
    * daily statistics for its whole history, so they're sent again in the new zone's days
    * (docs/sync-protocol.md). The mark is saved with the new zone in one go; if HealthKit can't
    * say where a type's history starts, the zone stays as it was and the next run tries again.
-   * So it does while the zone's name and the clock's days disagree (after a move, either might
-   * update first): this run's days are the clock's, so the name isn't saved with them. When the
-   * kept zone is the name's, or none is kept yet, the days sent may be in neither, so an empty
-   * zone stands in and the next run where both agree resends everything.
    */
   private async checkZone(
     types: readonly HealthType[],
@@ -250,10 +241,6 @@ export class SyncEngine {
   ): Promise<void> {
     const zone = this.source.timeZone();
     const { statsZone, anchors } = state();
-    if (!this.source.inZone(zone, this.now())) {
-      if (statsZone === zone || statsZone === undefined) await save({ ...state(), statsZone: "" });
-      return;
-    }
     if (statsZone === zone) return;
     // Without a zone yet (a first sync, or state from before zones were kept) the statistics
     // still to go are in this zone already.

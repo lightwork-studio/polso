@@ -85,11 +85,8 @@ class FakeHealth implements SyncSource {
     return { HKCharacteristicTypeIdentifierBloodType: "A+" };
   }
   zone = "Europe/Berlin";
-  /** The zone whose days dayOf gives, when it lags behind the zone's name. */
-  clockZone?: string;
   timeZone = () => this.zone;
   dayOf = (date: Date) => date.toISOString().slice(0, 10);
-  inZone = (zone: string) => zone === (this.clockZone ?? this.zone);
 }
 
 /** A server that records uploads, with a generation that erasing changes. */
@@ -502,54 +499,6 @@ describe("time zone changes", () => {
     expect(store.state.statsZone).toBe("Europe/Berlin");
     expect(health.statsCalls).toEqual([]);
     health.firstDayFails = false;
-    await engine().run();
-    expect(store.state.statsZone).toBe("Asia/Tokyo");
-    expect(health.statsCalls).toEqual([[STEPS.id, "sum", "2026-11-18", "2026-11-29"]]);
-  });
-
-  it("keeps the old zone while the clock's days still lag behind the new zone's name", async () => {
-    health.add(STEPS, [sample(1, STEPS, "2026-11-20")]);
-    await engine().run();
-    // Polso was suspended across the move: Intl names the new zone, Date still has Berlin's offset.
-    health.zone = "Asia/Tokyo";
-    health.clockZone = "Europe/Berlin";
-    health.statsCalls = [];
-    await engine().run();
-    expect(store.state.statsZone).toBe("Europe/Berlin");
-    expect(store.state.statsOwed).toEqual({});
-    expect(health.statsCalls).toEqual([]);
-    // Once the clock catches up, the resend happens in the new zone's days.
-    health.clockZone = undefined;
-    await engine().run();
-    expect(store.state.statsZone).toBe("Asia/Tokyo");
-    expect(health.statsCalls).toEqual([[STEPS.id, "sum", "2026-11-18", "2026-11-29"]]);
-  });
-
-  it("resends later when the clock moved on before the zone's name did", async () => {
-    health.add(STEPS, [sample(1, STEPS, "2026-11-20")]);
-    await engine().run();
-    // Date already has Tokyo's offset, Intl still names Berlin, and a record comes in.
-    health.clockZone = "Asia/Tokyo";
-    health.add(STEPS, [sample(2, STEPS, "2026-11-26")]);
-    await engine().run();
-    expect(store.state.statsZone).toBe("");
-    // Back home before the name ever changed: the days sent in Tokyo's offset are replaced.
-    health.clockZone = undefined;
-    health.statsCalls = [];
-    await engine().run();
-    expect(store.state.statsZone).toBe("Europe/Berlin");
-    expect(health.statsCalls).toEqual([[STEPS.id, "sum", "2026-11-18", "2026-11-29"]]);
-  });
-
-  it("resends later when the first run's clock lagged behind the zone's name", async () => {
-    health.add(STEPS, [sample(1, STEPS, "2026-11-20")]);
-    // A first sync whose days are still Berlin's while Intl already names Tokyo.
-    health.zone = "Asia/Tokyo";
-    health.clockZone = "Europe/Berlin";
-    await engine().run();
-    expect(store.state.statsZone).toBe("");
-    health.clockZone = undefined;
-    health.statsCalls = [];
     await engine().run();
     expect(store.state.statsZone).toBe("Asia/Tokyo");
     expect(health.statsCalls).toEqual([[STEPS.id, "sum", "2026-11-18", "2026-11-29"]]);

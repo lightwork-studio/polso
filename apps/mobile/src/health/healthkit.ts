@@ -56,7 +56,6 @@ import {
 } from "@polso/mcp/health/queries";
 import type { SyncWake } from "../sync/controller";
 import type { SyncSource } from "../sync/engine";
-import { clockInZone } from "../sync/zone";
 import { availableTypes, type HealthSource, type Preview } from "./reader";
 
 // The catalog holds plain strings; HealthKit's identifier types are unions of the same strings.
@@ -427,7 +426,6 @@ export const healthKitSync: SyncSource = {
 
   timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
   dayOf: formatDay,
-  inZone: clockInZone,
 };
 
 // --- Waking Polso to sync ---
