@@ -90,11 +90,13 @@ its dev server would need the private key.
 - **What it doesn't cover:** the publish steps run the app's dependencies (eas-cli, Metro, the
   native build), which could copy the key. The lockfile pins most of them, but `eas build --local`
   downloads `eas-cli-local-build-plugin` at the version eas-cli names, with dependencies the
-  lockfile doesn't pin. Someone with the Expo token can still serve an older update that either app's
+  lockfile doesn't pin. Polso Preview's builds also download and run the latest `expo-doctor` and
+  another eas-cli. Someone with the Expo token can still serve an older update that either app's
   key signed, such as a fix that was withdrawn, to people who don't have a newer one. They might
   also run code in a build job through the provisioning profile stored on EAS, so
-  `scripts/release-store.sh` refuses every App Store build until [#25](https://github.com/lightwork-studio/polso/issues/25) is fixed. Builds of Polso Preview made
-  before the certificate keep running unsigned updates.
+  `scripts/release-store.sh` refuses every App Store build until
+  [#25](https://github.com/lightwork-studio/polso/issues/25) is fixed. Builds of Polso Preview
+  made before the certificate keep running unsigned updates.
 - **Each variant chooses its certificate:** a linked variant that isn't the dev client must set
   `codeSigning` in `app.config.js` (`"app.json"` embeds the certificate named there; Polso names
   its own), or the config refuses to load. `scripts/release-config.mts` refuses to release Polso
@@ -114,10 +116,14 @@ its dev server would need the private key.
   `app.config.js` for Polso, and put the new private key in the environment that publishes that
   app's updates. The certificate's contents are part of the runtime version
   (`fingerprint.config.js`), so preflight builds again. Installed builds take only updates signed
-  with the key they were built with. For Polso that means a new App Store release, and people who haven't installed it get no
-  more fixes. Both certificates expire in December 2036.
+  with the key they were built with. For Polso that means a new App Store release, and people who
+  haven't installed it get no more fixes. Both certificates expire in December 2036.
 
 ## App Store
+
+**Don't push a release tag yet.** Builds are refused until
+[#25](https://github.com/lightwork-studio/polso/issues/25) is fixed. A tag on a commit from before
+the fix can never be built, and tags can't be moved or reused.
 
 The **App Store** workflow releases Polso, the App Store app, from `main`. It runs only in
 `lightwork-studio/polso`, and only while `POLSO_APP_STORE_ENABLED` is `true` in the `app-store`

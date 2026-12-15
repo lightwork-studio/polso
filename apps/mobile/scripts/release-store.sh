@@ -229,9 +229,10 @@ work="$(mktemp -d)"
 ipa="$work/Polso.ipa"
 cp eas.json "$backup"
 trap 'cp "$backup" eas.json; rm -rf "$backup" "$work"' EXIT
-# Without this the build downloads another eas-cli, unpinned, and runs it with the Expo token after
-# the app is built, only to record the embedded bundle on EAS.
+# Without these the build downloads two more unpinned packages and runs them with the Expo token:
+# another eas-cli, to record the embedded bundle on EAS, and expo-doctor, before the app is built.
 export EAS_UPDATE_UPLOAD_EMBEDDED_BUNDLE=0
+export EAS_BUILD_DISABLE_EXPO_DOCTOR_STEP=1
 eas build --platform ios --profile production --local --non-interactive --output "$ipa"
 # Checked before the upload, since App Store Connect keeps whatever it gets.
 build_number="$(node scripts/store-build-info.mts "$ipa" "${tag#v}" "$runtime")"

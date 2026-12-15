@@ -65,7 +65,7 @@ for (const arg of rest) {
   if (command === "install" || !arg.startsWith("--")) continue;
   if (!known?.includes(arg.slice(2))) { console.error("Nonexistent flag: " + arg); process.exit(2); }
 }
-const call = { command, args: rest, embedded: process.env.EAS_UPDATE_UPLOAD_EMBEDDED_BUNDLE, secrets, variant: process.env.POLSO_APP_VARIANT,
+const call = { command, args: rest, embedded: process.env.EAS_UPDATE_UPLOAD_EMBEDDED_BUNDLE, doctorOff: process.env.EAS_BUILD_DISABLE_EXPO_DOCTOR_STEP, secrets, variant: process.env.POLSO_APP_VARIANT,
   version: process.env.POLSO_STORE_VERSION, cwd: process.cwd() };
 if (command === "update") call.key = fs.readFileSync(flag("--private-key-path"), "utf8");
 if (command === "submit") call.submit = JSON.parse(fs.readFileSync("eas.json", "utf8")).submit.production.ios;
@@ -106,7 +106,7 @@ const easFlags = JSON.stringify(
   ),
 );
 
-function setUp() {
+function setUp({ profilePinned = false } = {}) {
   const work = mkdtempSync(join(tmpdir(), "polso-store-release-"));
   const cwd = join(work, "mobile");
   const bin = join(work, "bin");
@@ -135,8 +135,10 @@ function setUp() {
   const previewPair = throwawayPair();
   writeFileSync(join(cwd, "certs", "store-certificate.pem"), pair.certificatePem);
   writeFileSync(join(cwd, "certs", "certificate.pem"), previewPair.certificatePem);
-  // Stands in for the pinned provisioning profile builds wait for (#25).
-  writeFileSync(join(cwd, "certs", "store-profile.sha256"), `${"0".repeat(64)}\n`);
+  // Stands in for the pinned provisioning profile builds wait for (#25). Fixes don't need it.
+  if (profilePinned) {
+    writeFileSync(join(cwd, "certs", "store-profile.sha256"), `${"0".repeat(64)}\n`);
+  }
   writeFileSync(join(bin, "pnpm"), FAKE_PNPM, { mode: 0o755 });
 
   const git = (...args: string[]) =>
@@ -198,7 +200,7 @@ it.skipIf(process.platform === "win32")(
   "builds the tag's own commit for the App Store and records it for later fixes",
   { timeout: 60_000 },
   () => {
-    const { work, cwd, git, release, easJson, ipa } = setUp();
+    const { work, cwd, git, release, easJson, ipa } = setUp({ profilePinned: true });
     try {
       const build = release("build");
       expect(build.status, build.stderr).toBe(0);
@@ -213,8 +215,9 @@ it.skipIf(process.platform === "win32")(
       expect(store.args).toEqual(
         expect.arrayContaining(["--profile", "production", "--local", "--non-interactive"]),
       );
-      // Otherwise the build fetches and runs an unpinned eas-cli with the Expo token.
-      expect(store).toMatchObject({ variant: "production", version: "1.2.3", embedded: "0" });
+      expect(store).toMatchObject({ variant: "production", version: "1.2.3" });
+      // Otherwise the build fetches an unpinned eas-cli and expo-doctor and runs them with the Expo token.
+      expect(store).toMatchObject({ embedded: "0", doctorOff: "1" });
       // The App Store key reaches only the upload, as a file named in eas.json for this run.
       expect(submit.submit).toMatchObject({ ascAppId: "6847780291", ascApiKeyId: "ASCKEYID01" });
       expect(submit.ascKey).toContain("BEGIN PRIVATE KEY");
