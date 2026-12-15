@@ -6,11 +6,13 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
 const require = createRequire(import.meta.url);
@@ -93,6 +95,8 @@ function setUp() {
   mkdirSync(join(cwd, "scripts"), { recursive: true });
   mkdirSync(join(cwd, "certs"));
   mkdirSync(bin);
+  // signing-key.mts checks with eas-cli's own library. Beside the repository, so git never sees it.
+  symlinkSync(fileURLToPath(new URL("node_modules", mobile)), join(work, "node_modules"), "dir");
   for (const script of [
     "release-store.sh",
     "release-config.mts",
