@@ -31,6 +31,8 @@ export interface EasJson {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// The extended key usage eas update and expo-updates require of a code-signing certificate.
+const CODE_SIGNING_USAGE = "1.3.6.1.5.5.7.3.3";
 const APP_ROOT = new URL("../", import.meta.url);
 
 /**
@@ -60,6 +62,9 @@ export function updateSigningProblems(
     if (certificate) {
       if (certificate.publicKey.asymmetricKeyType !== "rsa") {
         problems.push(`The code-signing certificate ${path} doesn't hold an RSA key.`);
+      }
+      if (!certificate.keyUsage?.includes(CODE_SIGNING_USAGE)) {
+        problems.push(`The certificate ${path} isn't for code signing.`);
       }
       if (!(new Date(certificate.validFrom) <= now && now < new Date(certificate.validTo))) {
         problems.push(

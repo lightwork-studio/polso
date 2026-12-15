@@ -18,10 +18,9 @@ and bundle exports are ignored by Git.
 `POLSO_APP_VARIANT` picks the app identity. Each variant has its own bundle ID, so all three can be
 installed on one phone, each with its own Health permissions.
 
-Polso Dev (`@webertim/polso-dev`) and Polso Preview (`@webertim/polso-preview`) are linked to
-EAS projects. The App Store app gets its own, `@webertim/polso`; until its ID is set in
-`app.config.js`, EAS builds of it stop at project linking and it takes no updates. A linked
-variant takes over-the-air updates from its own project only.
+Each variant is linked to its own EAS project: Polso Dev to `@webertim/polso-dev`, Polso Preview
+to `@webertim/polso-preview` and the App Store app to `@webertim/polso`. A variant takes
+over-the-air updates from its own project only.
 
 | App           | iOS bundle ID          | `POLSO_APP_VARIANT`     |
 | ------------- | ---------------------- | ----------------------- |
@@ -49,41 +48,72 @@ reachable. Polso Preview runs on its own: the **Preflight** workflow ships every
 
 It runs only in `lightwork-studio/polso`, only for CI runs of pushes to `main`, and only while
 `POLSO_PREFLIGHT_ENABLED` is `true` in the `polso-preflight` environment, which holds the
-Expo token, the App Store Connect key and the update signing key. `scripts/preflight.sh` does the work, and
-`scripts/preflight-config.mts` refuses to ship until the app is linked to its EAS project, its
-App Store Connect record and a TestFlight group. To stop shipping, set the switch to `false`. To
-roll back an update, republish the previous one with `eas update:republish`.
+Expo token, the App Store Connect key and the update signing key. `scripts/preflight.sh` does
+the work, and `scripts/preflight-config.mts` refuses to ship until the app is linked to its EAS
+project, its App Store Connect record and a TestFlight group. To stop shipping, set the switch to
+`false`. To roll back an update, revert its commit on `main`: preflight publishes the result as a
+new signed update. That works when the reverted change was JavaScript only; a reverted native
+change gets a new build. `eas update:republish` signs the update again, so it works only with the
+private key (`--private-key-path`).
 
 Polso Preview has its own bundle ID, so it asks for Health access again and pairs with your
 server separately from Polso Dev.
 
 ### Signed updates
 
-Every variant that takes over-the-air updates, Polso Preview today, embeds the code-signing
-certificate in [`certs/certificate.pem`](certs/certificate.pem) and runs only updates signed with
-its private key ([expo-updates code signing](https://docs.expo.dev/eas-update/code-signing/)). An
-update anyone else publishes to its channel, even with the project's Expo token, is rejected and
-the app keeps the update it has. Polso Dev is left out: a dev client runs whatever JavaScript it is
-pointed at, so signing can't protect it, and its dev server would need the private key.
+The two variants that take over-the-air updates each embed a code-signing certificate and run only
+updates signed with its private key
+([expo-updates code signing](https://docs.expo.dev/eas-update/code-signing/)): Polso Preview the one
+in [`certs/certificate.pem`](certs/certificate.pem), and Polso, the App Store app, the one in
+[`certs/store-certificate.pem`](certs/store-certificate.pem). An update published to an app's
+channel without its key, even with the project's Expo token, is rejected and the app keeps the
+update it has. The keys are separate because preflight runs on every push to `main` without an
+approval: whatever gets hold of its key can't sign an update for App Store users. Polso Dev is
+left out: a dev client runs whatever JavaScript it is pointed at, so signing can't protect it, and
+its dev server would need the private key.
 
-- **The key** is one RSA key pair for all variants. Its private key is the
-  `EXPO_UPDATES_SIGNING_KEY_BASE64` secret (base64 of the PEM file, on one line) of each GitHub
-  environment that publishes updates: `polso-preflight`, and `app-store` for fixes to the App
-  Store app. Only the workflow steps that run `scripts/preflight.sh` or `scripts/release-store.sh`
-  get it. The script takes it out of the environment, refuses to start
-  when it is missing or doesn't match the certificate (`scripts/signing-key.mts`), and writes it
-  to a file outside the project only while `eas update` runs with `--private-key-path`. It is
-  never committed; a new environment that publishes updates, such as a production release,
-  gets the same secret from the infrastructure that manages its environments.
+- **Each key** is an RSA key pair. Its private key is the `EXPO_UPDATES_SIGNING_KEY_BASE64`
+  secret (base64 of the PEM file, on one line) of the one GitHub environment that publishes that
+  app's updates: `polso-preflight` for Polso Preview, `app-store` for Polso. In `polso-preflight`
+  only the steps that run `scripts/preflight.sh` get it; in `app-store` only the job that publishes
+  a fix does, never the one that builds. The script takes it out of the environment, refuses to
+  publish when it is missing or doesn't match that app's certificate (`scripts/signing-key.mts`),
+  and writes it to a file outside the project only while `eas update` runs with
+  `--private-key-path`. It is never committed, and the infrastructure that manages the
+  environments puts it there.
+- **Variables on EAS:** eas-cli hands the variables set on EAS (`eas env`) to the app config, the
+  bundler and every command it starts, and the Expo token can add them. Polso sets none there:
+  build settings live in `eas.json`. Every eas command in `scripts/preflight.sh` and
+  `scripts/release-store.sh` loads `scripts/eas-no-server-env.cjs`, which makes eas-cli fail
+  whenever EAS returns any, so a variable added with the token can't run code next to the key or
+  change what gets signed.
+- **What it doesn't cover:** the publish steps run the app's dependencies (eas-cli, Metro, the
+  native build), which could copy the key. The lockfile pins most of them, but `eas build --local`
+  downloads `eas-cli-local-build-plugin` at the version eas-cli names, with dependencies the
+  lockfile doesn't pin. Someone with the Expo token can
+  still serve an older update that preflight signed, and builds made before the certificate keep
+  running unsigned updates.
+- **Each variant chooses its certificate:** a linked variant that isn't the dev client must set
+  `codeSigning` in `app.config.js` (`"app.json"` embeds the certificate named there; Polso names
+  its own), or the config refuses to load. `scripts/release-config.mts` refuses to release Polso
+  with Polso Preview's key.
 - **The checks:** `scripts/preflight-config.mts` and a test refuse a variant that takes updates
-  without a valid certificate, and `eas update` refuses to publish for a certificate without a key.
+  without a valid code-signing certificate. `scripts/signing-key.mts` also runs the check
+  `eas update` runs on the certificate and key, before Polso Preview is built and before any update
+  is published, and `eas update` refuses to publish for a certificate without a key.
 - **Builds made before the certificate** run unsigned updates for their own runtime version. The
   certificate changed that version, so the first preflight run with it makes a new build; testers
-  should install it.
-- **Rotating the key** needs a new certificate (`pnpm exec expo-updates codesigning:generate`),
-  a new `keyid` in `app.json`, which also changes the runtime version so preflight builds
-  again, and the new private key in each environment. Installed builds take only updates signed
-  with the key they were built with. The certificate expires in December 2036.
+  should install it, and older builds can be expired in App Store Connect.
+- **Rotating a key** needs a new certificate and key. Run
+  `pnpm exec expo-updates codesigning:generate --key-output-directory keys
+  --certificate-output-directory keys/new --certificate-validity-duration-years 10
+  --certificate-common-name Polso` (`keys/` is ignored by git) and move the new certificate over
+  the app's one in `certs/`. Give it a new `keyid`, in `app.json` for Polso Preview and in
+  `app.config.js` for Polso, and put the new private key in the environment that publishes that
+  app's updates. The certificate's contents are part of the runtime version
+  (`fingerprint.config.js`), so preflight builds again. Installed builds take only updates signed
+  with the key they were built with. For Polso that means a new App Store release, and people who haven't installed it get no
+  more fixes. Both certificates expire in December 2036.
 
 ## App Store
 
@@ -106,15 +136,16 @@ admits `main` alone, and waits for the maintainer's approval on every run, with 
   (later releases with the same runtime would take the fix too), the fix has the approved
   release's runtime version (a fix that changes the native layer needs a new release), a store
   build with that runtime exists, and the live update for it is from an earlier commit (an old run
-  never takes people back; roll back with `eas update:republish` instead, which keeps the commit
-  of the update it repeats). Fixes must stay within what App Review approved. Older releases
+  never takes people back). Fixes must stay within what App Review approved. Older releases
   with the same runtime take the fix too. A later release tag blocks fixes until it is approved
-  and named in `POLSO_APPROVED_STORE_TAG`, or deleted.
+  and named in `POLSO_APPROVED_STORE_TAG`.
+- **Release tags are permanent:** a repository rule keeps them from being moved or deleted. If App
+  Review rejects a release, tag the corrected commit with the next version.
 
 `scripts/release-store.sh` does the work, and `scripts/release-config.mts` refuses to release
-until the app is linked to its EAS project and its App Store Connect record. To stop releasing,
-set the switch to `false`. To roll back a fix, republish the previous update on `production` with
-`eas update:republish`.
+until the app is linked to its EAS project and its App Store Connect record, and has a signing key
+of its own. To stop releasing, set the switch to `false`. To roll back a fix, revert its commit on
+`main` and publish the result as the next fix.
 
 ## Health access
 

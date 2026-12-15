@@ -14,8 +14,8 @@
 #
 # Needs EXPO_TOKEN. A build also needs the App Store key: ASC_API_KEY_P8 (the key file's
 # contents), ASC_API_KEY_ID and ASC_API_ISSUER_ID. An update needs EXPO_UPDATES_SIGNING_KEY_BASE64,
-# the private key for the code-signing certificate the app embeds (base64 of its PEM file), and
-# POLSO_APPROVED_STORE_TAG, the release App Review approved. The keys are taken out of the
+# the private key for the App Store app's own code-signing certificate (base64 of its PEM file),
+# and POLSO_APPROVED_STORE_TAG, the release App Review approved. The keys are taken out of the
 # environment first, so no command run here gets them, and each is written to a file outside the
 # project only for the command that needs it. As in preflight.sh, that keeps them from being
 # captured by accident, not from a hostile dependency.
@@ -41,7 +41,11 @@ if [ "$mode" != build ] && [ "$mode" != ota ]; then
 fi
 
 # The lockfile pins eas-cli and everything it loads, since it runs with the release credentials.
-eas() { pnpm exec eas "$@"; }
+# As in preflight.sh, every eas command refuses variables set on EAS, which anyone with the Expo
+# token can add and which eas-cli would hand to the processes it starts here.
+eas() {
+  pnpm exec node --require "$PWD/scripts/eas-no-server-env.cjs" node_modules/eas-cli/bin/run "$@"
+}
 
 report() {
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
@@ -95,7 +99,7 @@ if [ "$mode" = ota ]; then
     echo "EXPO_UPDATES_SIGNING_KEY_BASE64 is not set; updates can't be signed." >&2
     exit 1
   fi
-  printf '%s' "$signing_key" | node scripts/signing-key.mts
+  printf '%s' "$signing_key" | node scripts/signing-key.mts production
 else
   : "${asc_key:?A build needs ASC_API_KEY_P8}"
   : "${asc_key_id:?A build needs ASC_API_KEY_ID}"
@@ -189,11 +193,11 @@ if [ "$mode" = ota ]; then
       exit 1
     fi
     if ! git merge-base --is-ancestor "$live" "$commit"; then
-      echo "The live update is from $live, which $short doesn't include: publish a newer fix, or roll back with eas update:republish." >&2
+      echo "The live update is from $live, which $short doesn't include: publish a newer fix; to roll one back, revert it on main." >&2
       exit 1
     fi
   fi
-  printf '%s' "$signing_key" | node scripts/signing-key.mts "$work/private-key.pem"
+  printf '%s' "$signing_key" | node scripts/signing-key.mts production "$work/private-key.pem"
   eas update --channel production --platform ios --environment production \
     --message "$tag $commit $(git log -1 --format=%s)" \
     --private-key-path "$work/private-key.pem" --non-interactive

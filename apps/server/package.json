@@ -9,10 +9,13 @@
   "scripts": {
     "start": "node src/main.ts serve",
     "admin": "node src/main.ts admin",
-    "bundle": "npx --yes esbuild@0.28.2 src/main.ts --bundle --platform=node --format=esm --target=node22 --banner:js=\"#!/usr/bin/env node\" --outfile=dist/polso-server.mjs",
+    "bundle": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node22 --banner:js=\"#!/usr/bin/env node\" --outfile=dist/polso-server.mjs",
     "typecheck": "tsc -p ."
   },
   "dependencies": {
     "@polso/mcp": "workspace:*"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
   }
 }

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="description" content="Polso gives your AI agents read access to your Apple Health data over MCP, from your iPhone or your own server. Free and open source." />
+    <title>Polso · Apple Health for your AI agents</title>
+    <link rel="canonical" href="https://polso.timweb.app/" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="nav shell">
+      <a class="brand" href="./index.html" aria-label="Polso home">
+        <img src="./icon.svg" width="34" height="34" alt="" />
+        <span>Polso</span>
+      </a>
+      <nav class="nav-links" aria-label="Pages">
+        <a href="./privacy.html">Privacy</a>
+        <a href="./support.html">Support</a>
+        <a href="./impressum.html">Legal notice</a>
+      </nav>
+    </header>
+
+    <main id="main" class="shell" tabindex="-1">
+      <p class="kicker">Free and open source, for iPhone</p>
+      <h1>Apple Health for your AI agents</h1>
+      <p class="lede">
+        Polso reads the Health data you choose and lets your AI agents ask about it over MCP: daily
+        totals, trends, workouts and sleep. Your data goes only where you send it.
+      </p>
+
+      <div class="cards">
+        <section class="card" aria-labelledby="phone">
+          <h3 id="phone">On your iPhone</h3>
+          <p>
+            Switch on agent access and Polso answers agents on your network while it’s open, behind a
+            token only you hold.
+          </p>
+        </section>
+        <section class="card" aria-labelledby="server">
+          <h3 id="server">On your own server</h3>
+          <p>
+            Pair Polso with a server you run. It syncs in the background, and agents can read the
+            copy around the clock.
+          </p>
+        </section>
+        <section class="card" aria-labelledby="private">
+          <h3 id="private">Nothing in between</h3>
+          <p>
+            No account, no ads, no analytics. Polso never sends your Health data to me or anyone
+            you didn’t choose.
+          </p>
+        </section>
+      </div>
+
+      <h2>Read-only, by design</h2>
+      <p>
+        Polso asks only to read Health data, never to write or delete it. Agents get six read-only
+        tools: the list of types, the latest value, records, daily statistics, workouts and sleep
+        by night.
+      </p>
+
+      <h2>Run your own server</h2>
+      <p>
+        The Polso server is one Node process and one SQLite database. Run it from the container
+        image or as a single file, put HTTPS in front of it, and pair your phone with a link. The
+        <a href="https://github.com/lightwork-studio/polso/blob/main/apps/server/README.md">server guide</a>
+        covers installing, pairing and adding agents.
+      </p>
+
+      <h2>Open source</h2>
+      <p>
+        The app and server are developed in the open at
+        <a href="https://github.com/lightwork-studio/polso/tree/main">github.com/lightwork-studio/polso</a>.
+        Polso is coming to the App Store.
+      </p>
+    </main>
+
+    <footer class="foot shell">
+      <span>Polso · Apple Health for your AI agents</span>
+      <nav class="foot-links" aria-label="Legal pages">
+        <a href="./privacy.html">Privacy</a>
+        <a href="./support.html">Support</a>
+        <a href="./impressum.html">Legal notice</a>
+        <a href="https://github.com/lightwork-studio/polso/tree/main">Source</a>
+      </nav>
+    </footer>
+  </body>
+</html>

@@ -15,7 +15,6 @@ import { expect, it } from "vitest";
 
 const require = createRequire(import.meta.url);
 const mobile = new URL("../", import.meta.url);
-const projectId = "0b8f2c1e-3d4a-4f5b-9c6d-7e8f9a0b1c2d";
 
 // A throwaway code-signing pair, made the way expo-updates makes them.
 const codeSigning = createRequire(require.resolve("expo-updates/package.json"))(
@@ -37,13 +36,22 @@ function throwawayPair() {
 }
 const base64 = (pem: string) => Buffer.from(pem).toString("base64");
 
-// Stands in for pnpm and pnpm exec eas: records each call with what it could see, and answers
-// like EAS. A checkout's runtime version is the content of its runtime.txt, if it has one.
+// Stands in for pnpm and for eas-cli, which only counts when started with the guard against
+// variables set on EAS: records each call with what it could see, and answers like EAS. A checkout's runtime version is the content of its runtime.txt, if it has one.
 const FAKE_PNPM = `#!/usr/bin/env node
 const fs = require("node:fs");
-let [exec, tool, command, ...rest] = process.argv.slice(2);
-if (exec === "install") [command, rest] = ["install", process.argv.slice(3)];
-else if (exec !== "exec" || tool !== "eas") process.exit(2);
+let command, rest;
+if (process.argv[2] === "install") [command, rest] = ["install", process.argv.slice(3)];
+else {
+  const [exec, node, require_, guard, cli] = process.argv.slice(2);
+  [command, ...rest] = process.argv.slice(7);
+  if (exec !== "exec" || node !== "node" || require_ !== "--require" ||
+    guard !== process.cwd() + "/scripts/eas-no-server-env.cjs" || !fs.existsSync(guard) ||
+    cli !== "node_modules/eas-cli/bin/run") {
+    console.error("eas-cli was started without its guard: " + process.argv.slice(2).join(" "));
+    process.exit(2);
+  }
+}
 const flag = (name) => rest[rest.indexOf(name) + 1];
 const secrets = ["ASC_API_KEY_P8", "ASC_API_KEY_ID", "ASC_API_ISSUER_ID", "EXPO_UPDATES_SIGNING_KEY_BASE64"]
   .filter((name) => process.env[name] !== undefined);
@@ -90,24 +98,21 @@ function setUp() {
     "release-config.mts",
     "preflight-config.mts",
     "signing-key.mts",
+    "eas-no-server-env.cjs",
   ]) {
     cpSync(new URL(`scripts/${script}`, mobile), join(cwd, "scripts", script));
   }
   cpSync(new URL("app.json", mobile), join(cwd, "app.json"));
-  // The App Store app as it is once linked to its EAS project and App Store Connect record.
-  const appConfig = readFileSync(new URL("app.config.js", mobile), "utf8");
-  const linked = appConfig.replace(
-    /(bundleIdentifier: "app\.polso\.production")( })/,
-    `$1, projectId: "${projectId}"$2`,
-  );
-  expect(linked).toContain(projectId);
-  writeFileSync(join(cwd, "app.config.js"), linked);
+  cpSync(new URL("app.config.js", mobile), join(cwd, "app.config.js"));
+  // The App Store app as it is once it has its App Store Connect record.
   const eas = JSON.parse(readFileSync(new URL("eas.json", mobile), "utf8"));
   eas.submit.production.ios.ascAppId = "6843599999";
   const easJson = `${JSON.stringify(eas, null, 2)}\n`;
   writeFileSync(join(cwd, "eas.json"), easJson);
   const pair = throwawayPair();
-  writeFileSync(join(cwd, "certs", "certificate.pem"), pair.certificatePem);
+  const previewPair = throwawayPair();
+  writeFileSync(join(cwd, "certs", "store-certificate.pem"), pair.certificatePem);
+  writeFileSync(join(cwd, "certs", "certificate.pem"), previewPair.certificatePem);
   writeFileSync(join(bin, "pnpm"), FAKE_PNPM, { mode: 0o755 });
 
   const git = (...args: string[]) =>
@@ -154,7 +159,7 @@ function setUp() {
       : [];
     return { ...run, calls: made };
   };
-  return { work, cwd, git, release, easJson, pair };
+  return { work, cwd, git, release, easJson, pair, previewPair };
 }
 
 it.skipIf(process.platform === "win32")(
@@ -213,7 +218,7 @@ it.skipIf(process.platform === "win32")(
   "publishes a fix only to the approved release, signed, and only for its native layer",
   { timeout: 60_000 },
   () => {
-    const { work, git, release, pair } = setUp();
+    const { work, git, release, pair, previewPair } = setUp();
     try {
       git("commit", "-q", "--allow-empty", "-m", "Fix");
       const finished = '[{"status":"FINISHED","isForIosSimulator":false}]';
@@ -246,6 +251,11 @@ it.skipIf(process.platform === "win32")(
         ],
         [
           { EXPO_UPDATES_SIGNING_KEY_BASE64: base64(throwawayPair().privateKeyPem) },
+          "doesn't match the app's code-signing certificate",
+        ],
+        // Polso Preview's key, which preflight holds without an approval, signs no store update.
+        [
+          { EXPO_UPDATES_SIGNING_KEY_BASE64: base64(previewPair.privateKeyPem) },
           "doesn't match the app's code-signing certificate",
         ],
         [{ TEST_BUILDS: "[]" }, "No App Store build has runtime native-runtime"],

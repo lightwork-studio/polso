@@ -32,7 +32,11 @@ signing_key="${EXPO_UPDATES_SIGNING_KEY_BASE64:-}"
 unset ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID EXPO_UPDATES_SIGNING_KEY_BASE64
 
 # The lockfile pins eas-cli and everything it loads, since it runs with the release credentials.
-eas() { pnpm exec eas "$@"; }
+# Every eas command refuses variables set on EAS, which anyone with the Expo token can add and which
+# eas-cli would hand to the processes it starts here (scripts/eas-no-server-env.cjs).
+eas() {
+  pnpm exec node --require "$PWD/scripts/eas-no-server-env.cjs" node_modules/eas-cli/bin/run "$@"
+}
 
 # Runs finish in any order, and old runs can be re-run: only main's newest commit ships, so an
 # older bundle never replaces a newer one on testers' phones.
@@ -56,7 +60,7 @@ if [ -z "$signing_key" ]; then
   echo "EXPO_UPDATES_SIGNING_KEY_BASE64 is not set; updates can't be signed." >&2
   exit 1
 fi
-printf '%s' "$signing_key" | node scripts/signing-key.mts
+printf '%s' "$signing_key" | node scripts/signing-key.mts preview
 
 commit="$(git rev-parse --short HEAD)"
 message="$commit $(git log -1 --format=%s)"
@@ -113,7 +117,7 @@ if [ "$usable_builds" -gt 0 ]; then
   echo "A build for this runtime exists; publishing an update."
   key_dir="$(mktemp -d)"
   trap 'rm -rf "$key_dir"' EXIT
-  printf '%s' "$signing_key" | node scripts/signing-key.mts "$key_dir/private-key.pem"
+  printf '%s' "$signing_key" | node scripts/signing-key.mts preview "$key_dir/private-key.pem"
   # With a key path, eas update also refuses an app config that has no certificate.
   eas update --channel preflight --platform ios --environment preview \
     --message "$message" --private-key-path "$key_dir/private-key.pem" --non-interactive

@@ -7,7 +7,8 @@ your Health data. Your phone sends what changed in HealthKit, as described in th
 
 One server serves one person. Pair your own phones with it, and nobody else's.
 
-Development preview: nothing is ready to install yet.
+Development preview: the server works, but there is no release yet. The `:main` image follows
+the main branch.
 
 ## Agents
 
@@ -129,7 +130,60 @@ again.
 
 ## Install
 
-`pnpm --filter @polso/server bundle` builds one file, `dist/polso-server.mjs`, that runs with
+### With Docker
+
+The image `ghcr.io/lightwork-studio/polso-server` runs on linux/amd64 and linux/arm64. `:main`
+follows the main branch, and a release has its own version tag and `:latest`. Every image
+carries a build provenance attestation from the publishing workflow:
+
+```sh
+gh attestation verify oci://ghcr.io/lightwork-studio/polso-server:main --repo lightwork-studio/polso \
+  --signer-workflow lightwork-studio/polso/.github/workflows/server-image.yml
+```
+
+```sh
+docker run -d --name polso --restart unless-stopped \
+  --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -p 127.0.0.1:8788:8788 -v polso-data:/data \
+  -e POLSO_PUBLIC_URL=https://polso.example.com \
+  ghcr.io/lightwork-studio/polso-server:main
+```
+
+Or with Compose:
+
+```yaml
+services:
+  polso:
+    image: ghcr.io/lightwork-studio/polso-server:main
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
+    ports: ["127.0.0.1:8788:8788"]
+    volumes: ["polso-data:/data"]
+    environment:
+      POLSO_PUBLIC_URL: https://polso.example.com
+volumes:
+  polso-data:
+```
+
+The server listens on port 8788 in the container. The port mapping above keeps it on the host's
+loopback, for the HTTPS proxy in front of it; the server warns at start that it listens beyond
+the container. It runs as the image's unprivileged `node` user (uid 1000) and keeps its data in
+`/data`. A named volume, as above, gets the right owner by itself; a host directory must belong
+to uid 1000. The server and SQLite write only to `/data`, so the container's own files can stay
+read-only, as above. Run admin commands in the container:
+
+```sh
+docker exec polso polso-server admin pair
+```
+
+To build the image yourself, run `docker build -f apps/server/Dockerfile -t polso-server .` from
+the repository root.
+
+### With Node
+
+After `pnpm install --frozen-lockfile`, `pnpm --filter @polso/server bundle` builds one file, `dist/polso-server.mjs`, that runs with
 Node 22.18 or later and nothing else:
 
 ```sh

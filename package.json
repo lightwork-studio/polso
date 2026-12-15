@@ -13,7 +13,8 @@
     "format": "biome check --write .",
     "typecheck": "tsc -p . && pnpm -r --if-present typecheck",
     "test": "vitest run",
-    "dev:app": "pnpm --filter @polso/mobile start"
+    "dev:app": "pnpm --filter @polso/mobile start",
+    "build:site": "pnpm --filter @polso/site build"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.9",

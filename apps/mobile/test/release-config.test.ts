@@ -7,7 +7,10 @@ import { committedReleaseProblems, releaseProblems } from "../scripts/release-co
 type SubmitIos = { ascAppId?: string; appleTeamId?: string; groups?: string[] };
 const projectId = "0b8f2c1e-3d4a-4f5b-9c6d-7e8f9a0b1c2d";
 const previewProjectId = "ad043963-e700-48ca-aa55-c7a00387571b";
-const preview = { extra: { eas: { projectId: previewProjectId } } };
+const preview = {
+  updates: { codeSigningCertificate: "./certs/certificate.pem" },
+  extra: { eas: { projectId: previewProjectId } },
+};
 const ready = () => ({
   app: {
     owner: "webertim",
@@ -15,8 +18,8 @@ const ready = () => ({
     ios: { bundleIdentifier: "app.polso.production" },
     updates: {
       url: `https://u.expo.dev/${projectId}`,
-      codeSigningCertificate: "./certs/certificate.pem",
-      codeSigningMetadata: { keyid: "main", alg: "rsa-v1_5-sha256" },
+      codeSigningCertificate: "./certs/store-certificate.pem",
+      codeSigningMetadata: { keyid: "store", alg: "rsa-v1_5-sha256" },
     } as Record<string, unknown>,
     extra: { eas: { projectId } },
   },
@@ -66,6 +69,14 @@ it("refuses an App Store app that would take Polso Preview's updates or submit a
   ]);
 });
 
+it("refuses an App Store app whose updates Polso Preview's key could sign", () => {
+  const { app, eas } = ready();
+  app.updates.codeSigningCertificate = "./certs/certificate.pem";
+  expect(releaseProblems(app, eas, preview)).toEqual([
+    "The App Store app shares Polso Preview's update signing key.",
+  ]);
+});
+
 it("refuses an App Store app that would run updates from elsewhere or unsigned", () => {
   const other = ready();
   other.app.updates.url = `https://u.expo.dev/${previewProjectId}`;
@@ -99,12 +110,11 @@ it("refuses the wrong channel, variant, distribution, bundle ID, runtime or subm
   ]);
 });
 
-// The committed App Store app is waiting for its EAS project and App Store Connect record, which
-// are made outside this repository. Until both IDs are filled in, nothing may release; once they
-// are, this test expects no problems.
-it("refuses to release the committed configuration until its project and record are linked", () => {
+// The committed App Store app is waiting for its App Store Connect record, which is made outside
+// this repository. Until its ID is filled in, nothing may release; once it is, this test expects
+// no problems.
+it("refuses to release the committed configuration until its record is linked", () => {
   expect(committedReleaseProblems()).toEqual([
-    "The App Store app's EAS project ID is not set (found undefined).",
     "The App Store Connect app ID is not set (found undefined).",
   ]);
   // The rest of the App Store setup is already what a release needs.
