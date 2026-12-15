@@ -422,7 +422,7 @@ it.skipIf(process.platform === "win32")(
   "takes only app settings from eas.json, never credentials or shell setup",
   { timeout: 60_000 },
   () => {
-    const { work, cwd, release, easJson } = setUp();
+    const { work, cwd, release, easJson } = setUp({ profilePinned: true });
     try {
       const notTaken = "for production, which the release does not take from it.";
       for (const [key, value, message] of [
