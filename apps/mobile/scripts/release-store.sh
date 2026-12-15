@@ -77,17 +77,20 @@ if [ "$mode" = ota ] && [ "$tag" != "${POLSO_APPROVED_STORE_TAG:-}" ]; then
 fi
 # Releases that share a runtime take the same updates, since the app version isn't part of it. So
 # the approved release must be the newest on main: a fix then never reaches a later release still
-# in review, nor takes a newer approved one back to older code.
-if [ "$mode" = ota ]; then
-  for other in $(git tag --list 'v*' --merged refs/remotes/origin/main); do
-    if [[ "$other" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] &&
-      { ! git merge-base --is-ancestor "refs/tags/$other^{commit}" "$tag_commit" ||
-        [ "$(printf '%s\n%s\n' "${other#v}" "${tag#v}" | sort -V | tail -n 1)" != "${tag#v}" ]; }; then
+# in review, nor takes a newer approved one back to older code. A build must be the newest too: one
+# tagged out of order could never take a fix, and neither could the release above it.
+for other in $(git tag --list 'v*' --merged refs/remotes/origin/main); do
+  if [[ "$other" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] &&
+    { ! git merge-base --is-ancestor "refs/tags/$other^{commit}" "$tag_commit" ||
+      [ "$(printf '%s\n%s\n' "${other#v}" "${tag#v}" | sort -V | tail -n 1)" != "${tag#v}" ]; }; then
+    if [ "$mode" = ota ]; then
       echo "$other is a later release than $tag: fixes go only to the newest release on main. Once $other is approved, set POLSO_APPROVED_STORE_TAG to it." >&2
-      exit 1
+    else
+      echo "$other is a later release than $tag: tag main's newest commit to release with a higher version." >&2
     fi
-  done
-fi
+    exit 1
+  fi
+done
 
 # The project and App Store record are set when Polso gets them; refuse placeholders.
 node scripts/release-config.mts
@@ -185,7 +188,7 @@ if [ "$mode" = ota ]; then
     node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{
       console.log((JSON.parse(s||"{}").currentPage??[])[0]?.group??"")})')"
   if [ -n "$live_group" ]; then
-    live="$(eas update:view "$live_group" --json --non-interactive |
+    live="$(eas update:view "$live_group" --json |
       node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{
         console.log((JSON.parse(s||"[]")[0]??{}).gitCommitHash??"")})')"
     if [[ ! "$live" =~ ^[0-9a-f]{40}$ ]]; then
@@ -218,6 +221,8 @@ ipa="$work/Polso.ipa"
 cp eas.json "$backup"
 trap 'cp "$backup" eas.json; rm -rf "$backup" "$work"' EXIT
 eas build --platform ios --profile production --local --non-interactive --output "$ipa"
+# Checked before the upload, since App Store Connect keeps whatever it gets.
+build_number="$(node scripts/store-build-info.mts "$ipa" "${tag#v}" "$runtime")"
 key="$work/asc-api-key.p8"
 (umask 077 && printf '%s\n' "$asc_key" > "$key")
 KEY_PATH="$key" KEY_ID="$asc_key_id" ISSUER_ID="$asc_issuer_id" node -e '
@@ -239,4 +244,7 @@ if [ "$(recorded_builds)" -eq 0 ]; then
   echo "App Store Connect has the build, but EAS lists no build for runtime $runtime." >&2
   exit 1
 fi
-report "$tag ($short) built and uploaded to App Store Connect, runtime $runtime. Submit it for review there."
+# Other credentials can upload builds for this app too, preflight's among them, so name the one
+# that came from this approved run.
+report "$tag ($short) built and uploaded to App Store Connect as version ${tag#v}, **build $build_number**, runtime $runtime. Submit exactly that build for review: any other build of this version didn't come from this run."
+echo "Uploaded $tag as build $build_number."

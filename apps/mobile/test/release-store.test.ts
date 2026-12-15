@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
+import { storeIpa } from "./store-ipa";
 
 const require = createRequire(import.meta.url);
 const mobile = new URL("../", import.meta.url);
@@ -58,6 +59,12 @@ const flag = (name) => rest[rest.indexOf(name) + 1];
 const secrets = ["ASC_API_KEY_P8", "ASC_API_KEY_ID", "ASC_API_ISSUER_ID", "EXPO_UPDATES_SIGNING_KEY_BASE64"]
   .filter((name) => process.env[name] !== undefined);
 const runtime = fs.existsSync("runtime.txt") ? fs.readFileSync("runtime.txt", "utf8").trim() : "native-runtime";
+// eas-cli refuses a flag its command doesn't have, so this does too, from eas-cli's own list.
+const known = JSON.parse(process.env.TEST_EAS_FLAGS)[command];
+for (const arg of rest) {
+  if (command === "install" || !arg.startsWith("--")) continue;
+  if (!known?.includes(arg.slice(2))) { console.error("Nonexistent flag: " + arg); process.exit(2); }
+}
 const call = { command, args: rest, secrets, variant: process.env.POLSO_APP_VARIANT,
   version: process.env.POLSO_STORE_VERSION, cwd: process.cwd() };
 if (command === "update") call.key = fs.readFileSync(flag("--private-key-path"), "utf8");
@@ -82,11 +89,22 @@ if (command === "env:exec") {
   const uploaded = fs.existsSync(process.env.TEST_CALLS + ".uploaded");
   console.log(uploaded ? '[{"status":"FINISHED","isForIosSimulator":false}]' : process.env.TEST_BUILDS);
 } else if (command === "build") {
-  fs.writeFileSync(flag("--output"), "ipa");
+  fs.copyFileSync(process.env.TEST_IPA, flag("--output"));
 } else if (command === "upload") {
   fs.writeFileSync(process.env.TEST_CALLS + ".uploaded", "");
 } else if (!["update", "submit", "install"].includes(command)) process.exit(2);
 `;
+
+// The flags each eas command takes, as the installed eas-cli declares them.
+const easCommands = require("eas-cli/oclif.manifest.json").commands as Record<
+  string,
+  { flags: Record<string, unknown> }
+>;
+const easFlags = JSON.stringify(
+  Object.fromEntries(
+    Object.entries(easCommands).map(([name, { flags }]) => [name, Object.keys(flags)]),
+  ),
+);
 
 function setUp() {
   const work = mkdtempSync(join(tmpdir(), "polso-store-release-"));
@@ -103,16 +121,16 @@ function setUp() {
     "preflight-config.mts",
     "signing-key.mts",
     "eas-no-server-env.cjs",
+    "store-build-info.mts",
   ]) {
     cpSync(new URL(`scripts/${script}`, mobile), join(cwd, "scripts", script));
   }
   cpSync(new URL("app.json", mobile), join(cwd, "app.json"));
   cpSync(new URL("app.config.js", mobile), join(cwd, "app.config.js"));
-  // The App Store app as it is once it has its App Store Connect record.
-  const eas = JSON.parse(readFileSync(new URL("eas.json", mobile), "utf8"));
-  eas.submit.production.ios.ascAppId = "6843599999";
-  const easJson = `${JSON.stringify(eas, null, 2)}\n`;
+  const easJson = readFileSync(new URL("eas.json", mobile), "utf8");
   writeFileSync(join(cwd, "eas.json"), easJson);
+  const ipa = join(work, "built.ipa");
+  writeFileSync(ipa, storeIpa());
   const pair = throwawayPair();
   const previewPair = throwawayPair();
   writeFileSync(join(cwd, "certs", "store-certificate.pem"), pair.certificatePem);
@@ -151,6 +169,8 @@ function setUp() {
           POLSO_STORE_TAG_COMMIT: git("rev-parse", "v1.2.3"),
           TEST_CALLS: calls,
           TEST_BUILDS: "[]",
+          TEST_EAS_FLAGS: easFlags,
+          TEST_IPA: ipa,
           ...env,
         }).filter((entry): entry is [string, string] => entry[1] !== undefined),
       ) as NodeJS.ProcessEnv,
@@ -163,14 +183,14 @@ function setUp() {
       : [];
     return { ...run, calls: made };
   };
-  return { work, cwd, git, release, easJson, pair, previewPair };
+  return { work, cwd, git, release, easJson, ipa, pair, previewPair };
 }
 
 it.skipIf(process.platform === "win32")(
   "builds the tag's own commit for the App Store and records it for later fixes",
   { timeout: 60_000 },
   () => {
-    const { work, cwd, git, release, easJson } = setUp();
+    const { work, cwd, git, release, easJson, ipa } = setUp();
     try {
       const build = release("build");
       expect(build.status, build.stderr).toBe(0);
@@ -187,11 +207,35 @@ it.skipIf(process.platform === "win32")(
       );
       expect(store).toMatchObject({ variant: "production", version: "1.2.3" });
       // The App Store key reaches only the upload, as a file named in eas.json for this run.
-      expect(submit.submit).toMatchObject({ ascAppId: "6843599999", ascApiKeyId: "ASCKEYID01" });
+      expect(submit.submit).toMatchObject({ ascAppId: "6847780291", ascApiKeyId: "ASCKEYID01" });
       expect(submit.ascKey).toContain("BEGIN PRIVATE KEY");
       for (const call of build.calls) expect(call.secrets, call.command).toEqual([]);
       expect(readFileSync(join(cwd, "eas.json"), "utf8")).toBe(easJson);
       expect(existsSync(submit.submit.ascApiKeyPath)).toBe(false);
+
+      // The maintainer must be able to tell this build from any other in App Store Connect.
+      expect(build.stdout).toContain("Uploaded v1.2.3 as build 42.");
+
+      // A build that isn't the release, or couldn't take its fixes, is never uploaded.
+      for (const [wrong, message] of [
+        [storeIpa({ runtime: "other-runtime" }), "runtime version is other-runtime"],
+        [storeIpa({ version: "0.1.0" }), "version is 0.1.0, not 1.2.3"],
+      ] as const) {
+        writeFileSync(ipa, wrong);
+        const refused = release("build");
+        expect(refused.status, message).toBe(1);
+        expect(refused.stderr).toContain(message);
+        expect(refused.calls.map((call) => call.command)).not.toContain("submit");
+      }
+      writeFileSync(ipa, storeIpa());
+
+      // Tagged below a release that is already out, it could never take a fix.
+      git("tag", "v1.3.0");
+      const outOfOrder = release("build");
+      expect(outOfOrder.status).toBe(1);
+      expect(outOfOrder.stderr).toContain("v1.3.0 is a later release than v1.2.3");
+      expect(outOfOrder.calls).toEqual([]);
+      git("tag", "-d", "v1.3.0");
 
       // Outside CI, without the App Store key, or with a moved tag, nothing is built.
       for (const [env, message] of [

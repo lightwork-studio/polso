@@ -110,14 +110,8 @@ it("refuses the wrong channel, variant, distribution, bundle ID, runtime or subm
   ]);
 });
 
-// The committed App Store app is waiting for its App Store Connect record, which is made outside
-// this repository. Until its ID is filled in, nothing may release; once it is, this test expects
-// no problems.
-it("refuses to release the committed configuration until its record is linked", () => {
-  expect(committedReleaseProblems()).toEqual([
-    "The App Store Connect app ID is not set (found undefined).",
-  ]);
-  // The rest of the App Store setup is already what a release needs.
+it("finds the committed configuration ready to release", () => {
+  expect(committedReleaseProblems()).toEqual([]);
   const { app, eas } = committedConfig("production");
   expect(app.ios?.bundleIdentifier).toBe("app.polso.production");
   expect(eas.build?.production?.channel).toBe("production");

@@ -48,12 +48,14 @@ it("checks that a release names a merged, checked commit of main before any job 
   expect(all.verify).toContain("actions/workflows/ci.yml/runs?head_sha=$revision&event=push");
   // A dispatched fix must never rebuild the tag, nor a tag push publish an update.
   expect(all.build).toContain("if: needs.verify.outputs.mode == 'build'");
+  expect(all["signing-key"]).toContain("if: needs.verify.outputs.mode == 'build'");
   expect(all.update).toContain("if: needs.verify.outputs.mode == 'ota'");
-  for (const name of ["build", "update"]) {
-    expect(all[name], name).toContain("needs: verify");
+  for (const name of ["signing-key", "build", "update"]) {
+    expect(all[name], name).toMatch(/needs: (verify|\[verify, signing-key\])$/m);
     expect(all[name], name).toContain("environment: app-store");
   }
   // Each job checks out exactly the revision verify approved.
+  expect(all["signing-key"]).toMatch(/ref: \$\{\{ needs\.verify\.outputs\.tag_commit \}\}/);
   expect(all.build).toMatch(/ref: \$\{\{ needs\.verify\.outputs\.tag_commit \}\}/);
   expect(all.update).toMatch(/ref: \$\{\{ needs\.verify\.outputs\.commit \}\}/);
 });
@@ -65,13 +67,22 @@ it("hands the release credentials only to the steps that check or use them", () 
       .filter((step) => step.includes("secrets."))
       .map((step) => ({ name, step })),
   );
-  expect(holders.map(({ name }) => name)).toEqual(["build", "build", "update", "update"]);
+  expect(holders.map(({ name }) => name)).toEqual([
+    "signing-key",
+    "build",
+    "build",
+    "update",
+    "update",
+  ]);
   for (const { step } of holders) {
     expect(step).toMatch(
-      /name: Check for the release credentials|run: \.\/scripts\/release-store\.sh "\$RELEASE_TAG" (build|ota)$/m,
+      /name: Check for the release credentials|run: \.\/scripts\/release-store\.sh "\$RELEASE_TAG" (build|ota)$|\| node scripts\/signing-key\.mts production$/m,
     );
     expect(step).toContain("if: steps.enabled.outputs.on == 'true'");
   }
+  // A build waits for the check that its fixes can be signed, without getting the key itself.
+  expect(all.build).toContain("needs: [verify, signing-key]");
+  expect(all["signing-key"]).not.toMatch(/ASC_API_KEY|EXPO_TOKEN/);
   // Only a build uploads, so only it gets the App Store key; only a fix gets the signing key.
   expect(all.update).not.toContain("ASC_API_KEY");
   expect(all.build).not.toContain("EXPO_UPDATES_SIGNING_KEY_BASE64");
@@ -84,7 +95,7 @@ it("hands the release credentials only to the steps that check or use them", () 
 });
 
 it("ships nothing while the switch is off, even after approval", () => {
-  for (const name of ["build", "update"]) {
+  for (const name of ["signing-key", "build", "update"]) {
     const [first, ...rest] = steps(jobs(workflow)[name] ?? "");
     expect(first, name).toMatch(/ENABLED: \$\{\{ vars\.POLSO_APP_STORE_ENABLED \}\}/);
     for (const step of rest) expect(step, name).toContain("if: steps.enabled.outputs.on == 'true'");
