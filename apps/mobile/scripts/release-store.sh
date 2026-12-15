@@ -40,7 +40,8 @@ if [ "$mode" != build ] && [ "$mode" != ota ]; then
   exit 1
 fi
 
-# The lockfile pins eas-cli and everything it loads, since it runs with the release credentials.
+# The lockfile pins eas-cli and everything it loads, since it runs with the release credentials. It
+# doesn't pin eas-cli-local-build-plugin, which `eas build --local` downloads (#23).
 # As in preflight.sh, every eas command refuses variables set on EAS, which anyone with the Expo
 # token can add and which eas-cli would hand to the processes it starts here.
 eas() {
@@ -104,6 +105,14 @@ if [ "$mode" = ota ]; then
   fi
   printf '%s' "$signing_key" | node scripts/signing-key.mts production
 else
+  # The provisioning profile comes from EAS, where the Expo token can replace it, and a crafted one
+  # might run code in this job. Until eas-cli is held to a committed hash of it (#25), no build runs
+  # whatever the switch says, not even from a tag on an old commit. The check that fixes #25 brings
+  # the hash; don't add the file without it.
+  if [ ! -f certs/store-profile.sha256 ]; then
+    echo "App Store builds wait for https://github.com/lightwork-studio/polso/issues/25: the provisioning profile isn't pinned yet." >&2
+    exit 1
+  fi
   : "${asc_key:?A build needs ASC_API_KEY_P8}"
   : "${asc_key_id:?A build needs ASC_API_KEY_ID}"
   : "${asc_issuer_id:?A build needs ASC_API_ISSUER_ID}"
@@ -220,6 +229,9 @@ work="$(mktemp -d)"
 ipa="$work/Polso.ipa"
 cp eas.json "$backup"
 trap 'cp "$backup" eas.json; rm -rf "$backup" "$work"' EXIT
+# Without this the build downloads another eas-cli, unpinned, and runs it with the Expo token after
+# the app is built, only to record the embedded bundle on EAS.
+export EAS_UPDATE_UPLOAD_EMBEDDED_BUNDLE=0
 eas build --platform ios --profile production --local --non-interactive --output "$ipa"
 # Checked before the upload, since App Store Connect keeps whatever it gets.
 build_number="$(node scripts/store-build-info.mts "$ipa" "${tag#v}" "$runtime")"

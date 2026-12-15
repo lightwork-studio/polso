@@ -72,15 +72,15 @@ approval: whatever gets hold of its key can't sign an update for App Store users
 left out: a dev client runs whatever JavaScript it is pointed at, so signing can't protect it, and
 its dev server would need the private key.
 
-- **Each key** is an RSA key pair. Its private key is the `EXPO_UPDATES_SIGNING_KEY_BASE64`
-  secret (base64 of the PEM file, on one line) of the one GitHub environment that publishes that
-  app's updates: `polso-preflight` for Polso Preview, `app-store` for Polso. In `polso-preflight`
-  only the steps that run `scripts/preflight.sh` get it; in `app-store` only the job that checks
-  it before a build and the one that publishes a fix do, never the one that builds. The script takes it out of the environment, refuses to
-  publish when it is missing or doesn't match that app's certificate (`scripts/signing-key.mts`),
-  and writes it to a file outside the project only while `eas update` runs with
-  `--private-key-path`. It is never committed, and the infrastructure that manages the
-  environments puts it there.
+- **Each key** is an RSA key pair. Its private key is the `EXPO_UPDATES_SIGNING_KEY_BASE64` secret
+  (base64 of the PEM file, on one line) of the one GitHub environment that publishes that app's
+  updates: `polso-preflight` for Polso Preview, `app-store` for Polso. In `polso-preflight` only
+  the steps that run `scripts/preflight.sh` get it; in `app-store` only the job that checks it
+  before a build and the one that publishes a fix do, never the one that builds. The release
+  scripts take it out of their environment, refuse to publish when it is missing or doesn't match
+  that app's certificate (`scripts/signing-key.mts`), and write it to a file outside the project
+  only while `eas update` runs with `--private-key-path`. It is never committed, and the
+  infrastructure that manages the environments puts it there.
 - **Variables on EAS:** eas-cli hands the variables set on EAS (`eas env`) to the app config, the
   bundler and every command it starts, and the Expo token can add them. Polso sets none there:
   build settings live in `eas.json`. Every eas command in `scripts/preflight.sh` and
@@ -92,9 +92,8 @@ its dev server would need the private key.
   downloads `eas-cli-local-build-plugin` at the version eas-cli names, with dependencies the
   lockfile doesn't pin. Someone with the Expo token can still serve an older update that either app's
   key signed, such as a fix that was withdrawn, to people who don't have a newer one. They might
-  also run code in a build job through the provisioning profile stored on EAS, which is why App
-  Store releases stay switched off until
-  [#25](https://github.com/lightwork-studio/polso/issues/25) is fixed. Builds of Polso Preview made
+  also run code in a build job through the provisioning profile stored on EAS, so
+  `scripts/release-store.sh` refuses every App Store build until [#25](https://github.com/lightwork-studio/polso/issues/25) is fixed. Builds of Polso Preview made
   before the certificate keep running unsigned updates.
 - **Each variant chooses its certificate:** a linked variant that isn't the dev client must set
   `codeSigning` in `app.config.js` (`"app.json"` embeds the certificate named there; Polso names

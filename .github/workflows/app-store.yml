@@ -128,6 +128,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    outputs:
+      checked: ${{ steps.key.outputs.checked }}
     steps:
       - name: Check the switch
         id: enabled
@@ -154,16 +156,21 @@ jobs:
       - run: pnpm install --frozen-lockfile
         if: steps.enabled.outputs.on == 'true'
       - name: Check the update signing key
+        id: key
         if: steps.enabled.outputs.on == 'true'
         working-directory: apps/mobile
         env:
           EXPO_UPDATES_SIGNING_KEY_BASE64: ${{ secrets.EXPO_UPDATES_SIGNING_KEY_BASE64 }}
-        run: printf '%s' "$EXPO_UPDATES_SIGNING_KEY_BASE64" | node scripts/signing-key.mts production
+        run: |
+          printf '%s' "$EXPO_UPDATES_SIGNING_KEY_BASE64" | node scripts/signing-key.mts production
+          echo "checked=true" >> "$GITHUB_OUTPUT"
 
   # Builds on a GitHub macOS runner, free for public repositories, instead of EAS's build servers.
   build:
     needs: [verify, signing-key]
-    if: needs.verify.outputs.mode == 'build'
+    # The check passes without checking anything while the switch is off. Someone could turn it on
+    # before approving this job, so it also needs the check to have happened.
+    if: needs.verify.outputs.mode == 'build' && needs.signing-key.outputs.checked == 'true'
     environment: app-store
     runs-on: macos-26
     timeout-minutes: 120

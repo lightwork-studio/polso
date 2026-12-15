@@ -82,6 +82,12 @@ it("hands the release credentials only to the steps that check or use them", () 
   }
   // A build waits for the check that its fixes can be signed, without getting the key itself.
   expect(all.build).toContain("needs: [verify, signing-key]");
+  // The switch may go on between the two approvals, so a skipped check must not count as one.
+  expect(all.build).toMatch(/^ {4}if: .* && needs\.signing-key\.outputs\.checked == 'true'$/m);
+  expect(all["signing-key"]).toContain("checked: ${{ steps.key.outputs.checked }}");
+  expect(all["signing-key"]).toMatch(
+    /node scripts\/signing-key\.mts production\n {10}echo "checked=true" >> "\$GITHUB_OUTPUT"/,
+  );
   expect(all["signing-key"]).not.toMatch(/ASC_API_KEY|EXPO_TOKEN/);
   // Only a build uploads, so only it gets the App Store key; only a fix gets the signing key.
   expect(all.update).not.toContain("ASC_API_KEY");
