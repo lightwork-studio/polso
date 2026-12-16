@@ -89,12 +89,22 @@ Enterprise plans, and Polso uses the Free plan.
    to, environment variables and the stored signing credentials. Delete or restore what no workflow
    run accounts for.
 3. Put a new token in both environments, turn the switches back on and publish a clean update. It
-   reaches only its own runtime version. For any other that got a bad update, run
-   `eas update:roll-back-to-embedded` with its channel and `--runtime-version`.
+   reaches only its own runtime version. For any other that got a bad update, run the command for
+   the app from this directory, and check that the link it prints is that app's project. Without
+   `POLSO_APP_VARIANT` it changes Polso Dev instead.
+
+   ```sh
+   POLSO_APP_VARIANT=preview pnpm exec eas update:roll-back-to-embedded \
+     --channel preflight --platform ios --runtime-version <version>
+   POLSO_APP_VARIANT=production pnpm exec eas update:roll-back-to-embedded \
+     --channel production --platform ios --runtime-version <version>
+   ```
+
 4. Tell people who may have run the update that their Health data may have been read. They should
    delete the app and install it again, because an update can point the app at another channel for
-   good. Then they revoke the phone on their server (`polso-server admin devices revoke`), pair it
-   again, and give their agents the new token from the Agents tab: the old ones may have been copied.
+   good. The old tokens may have been copied, and the agents' one survives a reinstall. So they
+   then revoke the phone on their server (`polso-server admin devices revoke`), pair it again, tap
+   **New token…** in the Agents tab, and give their agents that one.
 
 Builds of Polso Preview made between 13 and 16 December 2026 embed a code-signing certificate and
 refuse unsigned updates. They need the next build from TestFlight.
