@@ -1,0 +1,290 @@
+name: App Store
+# Releases Polso, the App Store app (apps/mobile/scripts/release-store.sh):
+# - Pushing a vX.Y.Z tag on the final commit of a pull request merged into main, once CI passed on
+#   it, builds that commit on a macOS runner and uploads it to App Store Connect. Submitting it for
+#   review stays in App Store Connect.
+# - Running this workflow by hand with the approved release's tag and a later commit of main
+#   publishes that commit as a signed over-the-air fix for the approved store build.
+# A tag push starts "App Store tag", and this workflow runs on main after it, since the app-store
+# environment admits main alone. It runs only in lightwork-studio/polso, and only while
+# POLSO_APP_STORE_ENABLED is true in the app-store environment, which holds the App Store key, the
+# Expo token and the update signing key, needs the maintainer's approval and has no admin bypass.
+on:
+  workflow_run:
+    workflows: ["App Store tag"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      store_tag:
+        description: Release tag of the App Store build App Review approved (POLSO_APPROVED_STORE_TAG)
+        type: string
+        required: true
+      commit:
+        description: Full SHA of the main commit to publish as an approved over-the-air fix
+        type: string
+        required: true
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+# Releases and fixes go out one at a time, in the order they were asked for.
+concurrency:
+  group: app-store
+  queue: max
+
+jobs:
+  # Holds no credentials. Checks that the release names a reviewed, checked revision of main.
+  verify:
+    # workflow_run and workflow_dispatch jobs run on main whatever started them, so the
+    # environment's branch rule doesn't stop a fork. Only tag pushes to this repository qualify.
+    if: >-
+      github.repository == 'lightwork-studio/polso' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+        (github.event.workflow_run.event == 'push' &&
+         github.event.workflow_run.conclusion == 'success' &&
+         github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      tag: ${{ steps.verify.outputs.tag }}
+      tag_commit: ${{ steps.verify.outputs.tag_commit }}
+      commit: ${{ steps.verify.outputs.commit }}
+      mode: ${{ steps.verify.outputs.mode }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the release revision
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PUSH_TAG: ${{ github.event.workflow_run.head_branch }}
+          PUSH_COMMIT: ${{ github.event.workflow_run.head_sha }}
+          OTA_TAG: ${{ inputs.store_tag }}
+          OTA_COMMIT: ${{ inputs.commit }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
+            tag="$PUSH_TAG"
+            commit="$PUSH_COMMIT"
+            mode=build
+          else
+            tag="$OTA_TAG"
+            commit="$OTA_COMMIT"
+            mode=ota
+          fi
+          if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "Not a release tag: $tag" >&2
+            exit 1
+          fi
+          if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Not a full commit SHA: $commit" >&2
+            exit 1
+          fi
+          tag_commit="$(git rev-parse --verify "refs/tags/$tag^{commit}")"
+          if ! git merge-base --is-ancestor "$tag_commit" "$commit" ||
+            { [ "$mode" = build ] && [ "$tag_commit" != "$commit" ]; }; then
+            echo "$commit is not $tag's commit or a later one." >&2
+            exit 1
+          fi
+          # Each revision must be the final commit of a pull request merged into main, and CI
+          # must have passed on its push to main: what ships is what was reviewed and checked.
+          for revision in "$tag_commit" "$commit"; do
+            if ! git merge-base --is-ancestor "$revision" refs/remotes/origin/main ||
+              ! gh api --paginate "repos/$REPO/commits/$revision/pulls" \
+                --jq '.[] | select(.merged_at != null and .base.ref == "main") | .merge_commit_sha' |
+                grep -Fx "$revision" >/dev/null; then
+              echo "App Store revisions must be a merged pull request's commit on main: $revision" >&2
+              exit 1
+            fi
+            passed="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$revision&event=push&branch=main&status=success&per_page=1" \
+              --jq '.total_count')"
+            if [ "$passed" -lt 1 ]; then
+              echo "CI has not passed on the push of $revision to main." >&2
+              exit 1
+            fi
+            if [ "$tag_commit" = "$commit" ]; then break; fi
+          done
+          printf 'tag=%s\ntag_commit=%s\ncommit=%s\nmode=%s\n' \
+            "$tag" "$tag_commit" "$commit" "$mode" >> "$GITHUB_OUTPUT"
+          printf 'App Store %s request\n\n- Release tag: %s at %s\n- Revision: %s\n' \
+            "$mode" "$tag" "$tag_commit" "$commit" >> "$GITHUB_STEP_SUMMARY"
+
+  # Every store build embeds the update signing certificate for good, so check that this environment
+  # holds its private key first: a build without it could never take a fix. It is a job of its own so
+  # that the runner that builds never holds the key; a release therefore asks for approval twice.
+  signing-key:
+    needs: verify
+    if: needs.verify.outputs.mode == 'build'
+    environment: app-store
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      checked: ${{ steps.key.outputs.checked }}
+    steps:
+      - name: Check the switch
+        id: enabled
+        env:
+          ENABLED: ${{ vars.POLSO_APP_STORE_ENABLED }}
+        run: |
+          if [ "$ENABLED" = true ]; then
+            echo "on=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::POLSO_APP_STORE_ENABLED is not true. Nothing ships."
+            echo "on=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: steps.enabled.outputs.on == 'true'
+        with:
+          ref: ${{ needs.verify.outputs.tag_commit }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        if: steps.enabled.outputs.on == 'true'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.enabled.outputs.on == 'true'
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+        if: steps.enabled.outputs.on == 'true'
+      - name: Check the update signing key
+        id: key
+        if: steps.enabled.outputs.on == 'true'
+        working-directory: apps/mobile
+        env:
+          EXPO_UPDATES_SIGNING_KEY_BASE64: ${{ secrets.EXPO_UPDATES_SIGNING_KEY_BASE64 }}
+        run: |
+          printf '%s' "$EXPO_UPDATES_SIGNING_KEY_BASE64" | node scripts/signing-key.mts production
+          echo "checked=true" >> "$GITHUB_OUTPUT"
+
+  # Builds on a GitHub macOS runner, free for public repositories, instead of EAS's build servers.
+  build:
+    needs: [verify, signing-key]
+    # The check passes without checking anything while the switch is off. Someone could turn it on
+    # before approving this job, so it also needs the check to have happened.
+    if: needs.verify.outputs.mode == 'build' && needs.signing-key.outputs.checked == 'true'
+    environment: app-store
+    runs-on: macos-26
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - name: Check the switch
+        id: enabled
+        env:
+          ENABLED: ${{ vars.POLSO_APP_STORE_ENABLED }}
+        run: |
+          if [ "$ENABLED" = true ]; then
+            echo "on=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::POLSO_APP_STORE_ENABLED is not true. Nothing ships."
+            echo "on=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check for the release credentials
+        if: steps.enabled.outputs.on == 'true'
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+        run: |
+          for name in EXPO_TOKEN ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID; do
+            if [ -z "${!name}" ]; then
+              echo "The app-store environment is missing $name." >&2
+              exit 1
+            fi
+          done
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: steps.enabled.outputs.on == 'true'
+        with:
+          ref: ${{ needs.verify.outputs.tag_commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        if: steps.enabled.outputs.on == 'true'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.enabled.outputs.on == 'true'
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+        if: steps.enabled.outputs.on == 'true'
+      - name: Build and upload to App Store Connect
+        if: steps.enabled.outputs.on == 'true'
+        working-directory: apps/mobile
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          # The script takes these out of the environment and writes the key to a file only for
+          # the upload.
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+          RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+          POLSO_STORE_TAG_COMMIT: ${{ needs.verify.outputs.tag_commit }}
+        run: ./scripts/release-store.sh "$RELEASE_TAG" build
+
+  # Publishes an approved fix as a signed update. Needs no build and no App Store key.
+  update:
+    needs: verify
+    if: needs.verify.outputs.mode == 'ota'
+    environment: app-store
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check the switch
+        id: enabled
+        env:
+          ENABLED: ${{ vars.POLSO_APP_STORE_ENABLED }}
+        run: |
+          if [ "$ENABLED" = true ]; then
+            echo "on=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::POLSO_APP_STORE_ENABLED is not true. Nothing ships."
+            echo "on=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check for the release credentials
+        if: steps.enabled.outputs.on == 'true'
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          EXPO_UPDATES_SIGNING_KEY_BASE64: ${{ secrets.EXPO_UPDATES_SIGNING_KEY_BASE64 }}
+        run: |
+          for name in EXPO_TOKEN EXPO_UPDATES_SIGNING_KEY_BASE64; do
+            if [ -z "${!name}" ]; then
+              echo "The app-store environment is missing $name." >&2
+              exit 1
+            fi
+          done
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: steps.enabled.outputs.on == 'true'
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        if: steps.enabled.outputs.on == 'true'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.enabled.outputs.on == 'true'
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+        if: steps.enabled.outputs.on == 'true'
+      - name: Publish the approved fix
+        if: steps.enabled.outputs.on == 'true'
+        working-directory: apps/mobile
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          # The script takes it out of the environment and writes it to a file only for the update.
+          EXPO_UPDATES_SIGNING_KEY_BASE64: ${{ secrets.EXPO_UPDATES_SIGNING_KEY_BASE64 }}
+          RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+          POLSO_STORE_TAG_COMMIT: ${{ needs.verify.outputs.tag_commit }}
+          POLSO_APPROVED_STORE_TAG: ${{ vars.POLSO_APPROVED_STORE_TAG }}
+        run: ./scripts/release-store.sh "$RELEASE_TAG" ota

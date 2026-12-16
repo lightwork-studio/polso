@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { X509Certificate } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -61,8 +62,9 @@ it("signs every build profile that takes updates, except the dev client", () => 
     expect(updateSigningProblems(app), profile).toEqual([]);
     signed.push(profile);
   }
-  // The TestFlight preview takes updates today; the loop must not pass by checking nothing.
+  // The loop must not pass by checking nothing.
   expect(signed).toContain("preview");
+  expect(signed).toContain("production");
 });
 
 it("gives the preview the committed certificate and refuses it without one", () => {
@@ -79,6 +81,20 @@ it("gives the preview the committed certificate and refuses it without one", () 
     "app.polso.preview takes updates but has no code-signing certificate.",
     `The code-signing metadata must name a keyid and alg ${SIGNING_ALGORITHM}.`,
   ]);
+});
+
+it("gives the App Store app a certificate of its own, whatever app.json says", () => {
+  const app = resolveProfile("production");
+  expect(app.updates).toMatchObject({
+    codeSigningCertificate: "./certs/store-certificate.pem",
+    codeSigningMetadata: { keyid: "store", alg: SIGNING_ALGORITHM },
+  });
+  const publicKey = (path: string) =>
+    new X509Certificate(readFileSync(new URL(path, mobile))).publicKey.export({
+      type: "spki",
+      format: "pem",
+    });
+  expect(publicKey("certs/store-certificate.pem")).not.toBe(publicKey("certs/certificate.pem"));
 });
 
 it("refuses a certificate expo-updates can't check updates with", () => {
@@ -160,15 +176,24 @@ it("refuses a key for another certificate without writing it out", () => {
   const work = mkdtempSync(join(tmpdir(), "polso-signing-"));
   try {
     const out = join(work, "private-key.pem");
-    const refused = spawnSync(process.execPath, ["scripts/signing-key.mts", out], {
-      cwd: fileURLToPath(mobile),
-      input: base64(throwawayPair().privateKeyPem),
-      encoding: "utf8",
-    });
-    expect(refused.status).toBe(1);
-    expect(refused.stderr.trim()).toBe(
-      "The update signing key doesn't match the app's code-signing certificate.",
-    );
+    const check = (...args: string[]) =>
+      spawnSync(process.execPath, ["scripts/signing-key.mts", ...args], {
+        cwd: fileURLToPath(mobile),
+        input: base64(throwawayPair().privateKeyPem),
+        encoding: "utf8",
+      });
+    for (const profile of ["preview", "production"]) {
+      const refused = check(profile, out);
+      expect(refused.status, profile).toBe(1);
+      expect(refused.stderr.trim(), profile).toBe(
+        "The update signing key doesn't match the app's code-signing certificate.",
+      );
+      expect(existsSync(out), profile).toBe(false);
+    }
+    // A caller that names no app must not get the other one's check.
+    const unnamed = check(out);
+    expect(unnamed.status).toBe(1);
+    expect(unnamed.stderr).toContain("Expected the build profile, preview or production");
     expect(existsSync(out)).toBe(false);
   } finally {
     rmSync(work, { recursive: true, force: true });
@@ -226,11 +251,14 @@ it("refuses a certificate eas update would refuse, before anything is built with
 
 it("makes every variant that takes updates choose its certificate before it is linked", () => {
   vi.stubEnv("POLSO_APP_VARIANT", "production");
-  // Unlinked, the App Store app takes no updates, so it needs no certificate yet.
-  expect(resolve({ config: base }).updates).toMatchObject({ enabled: false });
   const production = resolve.variants.production;
-  production.projectId = "00000000-0000-4000-8000-000000000000";
+  const { projectId, codeSigning: own } = production;
   try {
+    // Unlinked, an app takes no updates, so it needs no certificate yet.
+    delete production.projectId;
+    delete production.codeSigning;
+    expect(resolve({ config: base }).updates).toMatchObject({ enabled: false });
+    production.projectId = projectId;
     // Linked without a choice, it would otherwise run updates under someone else's key, or none.
     expect(() => resolve({ config: base })).toThrow(
       "Polso takes over-the-air updates but names no code-signing certificate.",
@@ -238,8 +266,8 @@ it("makes every variant that takes updates choose its certificate before it is l
     production.codeSigning = "app.json";
     expect(updateSigningProblems(resolve({ config: base }))).toEqual([]);
   } finally {
-    delete production.projectId;
-    delete production.codeSigning;
+    production.projectId = projectId;
+    production.codeSigning = own;
   }
 });
 
@@ -274,6 +302,9 @@ it("makes a new certificate a new runtime for the variants that embed it", () =>
     sources(variant).filter((source) => source.reasons.includes("updatesCodeSigningCertificate"));
   expect(certificate("preview").map((source) => source.filePath)).toEqual([
     "certs/certificate.pem",
+  ]);
+  expect(certificate("production").map((source) => source.filePath)).toEqual([
+    "certs/store-certificate.pem",
   ]);
   // The dev client embeds none, so its runtime doesn't change with the certificate.
   expect(certificate("development")).toEqual([]);

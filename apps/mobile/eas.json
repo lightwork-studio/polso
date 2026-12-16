@@ -23,6 +23,7 @@
     },
     "production": {
       "environment": "production",
+      "channel": "production",
       "distribution": "store",
       "autoIncrement": true,
       "env": {
@@ -36,6 +37,12 @@
         "ascAppId": "6843500117",
         "appleTeamId": "5YW2PK657P",
         "groups": ["Preflight"]
+      }
+    },
+    "production": {
+      "ios": {
+        "ascAppId": "6847780291",
+        "appleTeamId": "5YW2PK657P"
       }
     }
   }

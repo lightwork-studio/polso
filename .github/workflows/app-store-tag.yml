@@ -1,0 +1,14 @@
+name: App Store tag
+# A pushed vX.Y.Z tag starts the App Store workflow (app-store.yml), which runs on main and checks
+# the tag before anything is built. Tag runs can't use the app-store environment, which admits
+# main alone, so this workflow does nothing itself.
+on:
+  push:
+    tags: ["v*"]
+permissions: {}
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "The App Store workflow on main verifies this release tag."
