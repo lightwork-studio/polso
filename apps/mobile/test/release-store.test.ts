@@ -6,11 +6,13 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { storeIpa } from "./store-ipa";
 
@@ -90,6 +92,9 @@ function setUp({ profilePinned = false } = {}) {
   mkdirSync(join(cwd, "scripts"), { recursive: true });
   mkdirSync(join(cwd, "certs"));
   mkdirSync(bin);
+  // store-build-info.mts reads the build with a library of eas-cli. Beside the repository, so git
+  // never sees it.
+  symlinkSync(fileURLToPath(new URL("node_modules", mobile)), join(work, "node_modules"), "dir");
   for (const script of [
     "release-store.sh",
     "release-config.mts",
