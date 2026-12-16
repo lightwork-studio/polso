@@ -146,8 +146,8 @@ jobs:
         working-directory: apps/mobile
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-          # The script takes these out of the environment and writes each key to a file only for
-          # the upload or the update that needs it.
+          # The script takes these out of the environment and writes the key to a file only for
+          # the upload.
           ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}

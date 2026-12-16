@@ -12,6 +12,9 @@ coverage/
 .env.*
 !.env.example
 *.p8
+# The update signing keys Polso used in December 2026.
+/apps/mobile/keys/
+private-key.pem
 *.p12
 *.mobileprovision
 # Real Health exports never belong in the repo

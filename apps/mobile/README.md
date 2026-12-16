@@ -67,9 +67,8 @@ Enterprise plans, and Polso uses the Free plan.
   their own JavaScript on every phone with the app, with its Health access and its pairing token.
   A token with that access covers every app in the Expo account. Releases get theirs from the GitHub
   environments `polso-preflight` and `app-store`. The approval that `app-store` asks for protects
-  the workflow, not the token.
-- **If it leaks,** revoke it on expo.dev, then publish the newest commit of `main` as an update, so
-  phones drop whatever was published with it.
+  the workflow, not the token. The release steps also run the app's dependencies (eas-cli, Metro,
+  the native build), which could copy it.
 - **Variables on EAS:** eas-cli hands the variables set on EAS (`eas env`) to the app config, the
   bundler and every command it starts, and the Expo token can add them. Polso sets none there:
   build settings live in `eas.json`. Every eas command in `scripts/preflight.sh` and
@@ -81,6 +80,21 @@ Enterprise plans, and Polso uses the Free plan.
   the latest `expo-doctor` and another eas-cli. Someone with the Expo token might also run code in a
   build job through the provisioning profile stored on EAS, so `scripts/release-store.sh` refuses
   every App Store build until [#25](https://github.com/lightwork-studio/polso/issues/25) is fixed.
+
+**If the token leaks:**
+
+1. Set `POLSO_PREFLIGHT_ENABLED` and `POLSO_APP_STORE_ENABLED` to `false`, and revoke the token on
+   expo.dev.
+2. On expo.dev, look through both apps' projects: updates, branches, the branch each channel points
+   to, environment variables and the stored signing credentials. Delete or restore what no workflow
+   run accounts for.
+3. Put a new token in both environments, turn the switches back on and publish a clean update. It
+   reaches only its own runtime version. For any other that got a bad update, run
+   `eas update:roll-back-to-embedded` with its channel and `--runtime-version`.
+4. Tell people who may have run the update that their Health data may have been read. They should
+   delete the app and install it again, because an update can point the app at another channel for
+   good. Then they revoke the phone on their server (`polso-server admin devices revoke`), pair it
+   again, and give their agents the new token from the Agents tab: the old ones may have been copied.
 
 Builds of Polso Preview made between 13 and 16 December 2026 embed a code-signing certificate and
 refuse unsigned updates. They need the next build from TestFlight.

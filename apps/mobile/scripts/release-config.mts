@@ -19,8 +19,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
  * What stops Polso from releasing to the App Store; empty when nothing does. `preview` is the
- * preview app's resolved configuration: the App Store app must not share its project, or a preflight
- * run, which needs no approval, could update App Store users' apps.
+ * preview app's resolved configuration: the App Store app must not share its project, or preflight,
+ * which needs no approval, would update App Store users' apps by mistake.
  */
 export function releaseProblems(app: AppConfig, eas: ReleaseEasJson, preview: AppConfig): string[] {
   const problems: string[] = [];
