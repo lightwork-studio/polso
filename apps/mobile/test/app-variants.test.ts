@@ -59,26 +59,18 @@ it("takes updates only from the variant's own EAS project", () => {
   });
   // A TestFlight build on Dev's project would take Dev's updates, or none.
   expect(new Set(projects).size).toBe(3);
-  // Other update settings in app.json reach every variant; only the project link is per variant,
-  // and only a linked variant that isn't the dev client checks update signatures.
+  // Other update settings in app.json reach every variant; only the project link is per variant.
+  // Updates are unsigned: EAS publishes signed ones only on a paid plan, and an app that embeds a
+  // code-signing certificate refuses the others.
   const withSettings = { ...base, updates: { ...base.updates, checkAutomatically: "ON_LOAD" } };
-  const { url: _url, ...signedSettings } = withSettings.updates;
-  const { codeSigningCertificate: _c, codeSigningMetadata: _m, ...unsigned } = signedSettings;
-  const updates = (variant: string) => {
+  for (const variant of ["development", "preview", "production"]) {
     vi.stubEnv("POLSO_APP_VARIANT", variant);
-    return resolve({ config: withSettings }).updates;
-  };
-  expect(updates("production")).toEqual({
-    ...unsigned,
-    url: "https://u.expo.dev/ba5c8cd5-db71-414c-b82e-45614eac1296",
-    codeSigningCertificate: "./certs/store-certificate.pem",
-    codeSigningMetadata: { keyid: "store", alg: "rsa-v1_5-sha256" },
-  });
-  expect(updates("development")).toEqual({
-    ...unsigned,
-    url: "https://u.expo.dev/e700bfb2-1592-4d37-a382-6055bff6b4b7",
-  });
-  expect(updates("preview")).toEqual({ ...signedSettings, url: base.updates.url });
+    const app = resolve({ config: withSettings });
+    expect(app.updates, variant).toEqual({
+      url: `https://u.expo.dev/${app.extra.eas.projectId}`,
+      checkAutomatically: "ON_LOAD",
+    });
+  }
 });
 
 it("gives each variant its own bundle ID so they install side by side", () => {
@@ -116,7 +108,7 @@ it("gives only the App Store app the release tag's version", () => {
   vi.stubEnv("POLSO_STORE_VERSION", "1.2.3");
   vi.stubEnv("POLSO_APP_VARIANT", "production");
   expect(resolveApp().version).toBe("1.2.3");
-  // A release resolves the preview's config too (its signing certificate), which keeps its own.
+  // A release resolves the preview's config too (its EAS project), which keeps its own.
   vi.stubEnv("POLSO_APP_VARIANT", "preview");
   expect(resolveApp().version).toBe(base.version);
   // App Store Connect takes X.Y.Z; anything else stops the build instead of shipping it.

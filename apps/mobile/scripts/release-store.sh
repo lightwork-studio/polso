@@ -5,20 +5,18 @@
 #                                   --local`), uploads it to App Store Connect, and records it on
 #                                   EAS under its fingerprint, the runtime version updates name.
 #   release-store.sh vX.Y.Z ota     Publishes the checked-out commit, a fix on top of the release
-#                                   App Review approved, as a signed update on the production
-#                                   channel, for the store builds with the same native layer.
+#                                   App Review approved, as an update on the production channel,
+#                                   for the store builds with the same native layer.
 #
 # Run it from a checkout of the commit to release: the tag's own commit for a build, a later
 # commit of main for an update. POLSO_STORE_TAG_COMMIT, when set, is the tag's commit as the
 # workflow verified it; a tag that moved since stops the run.
 #
 # Needs EXPO_TOKEN. A build also needs the App Store key: ASC_API_KEY_P8 (the key file's
-# contents), ASC_API_KEY_ID and ASC_API_ISSUER_ID. An update needs EXPO_UPDATES_SIGNING_KEY_BASE64,
-# the private key for the App Store app's own code-signing certificate (base64 of its PEM file),
-# and POLSO_APPROVED_STORE_TAG, the release App Review approved. The keys are taken out of the
-# environment first, so no command run here gets them, and each is written to a file outside the
-# project only for the command that needs it. As in preflight.sh, that keeps them from being
-# captured by accident, not from a hostile dependency.
+# contents), ASC_API_KEY_ID and ASC_API_ISSUER_ID. An update needs POLSO_APPROVED_STORE_TAG, the
+# release App Review approved. The App Store key is taken out of the environment first, so no
+# command run here gets it, and is written to a file outside the project only for the upload. As in
+# preflight.sh, that keeps it from being captured by accident, not from a hostile dependency.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -26,8 +24,7 @@ cd "$(dirname "$0")/.."
 asc_key="${ASC_API_KEY_P8:-}"
 asc_key_id="${ASC_API_KEY_ID:-}"
 asc_issuer_id="${ASC_API_ISSUER_ID:-}"
-signing_key="${EXPO_UPDATES_SIGNING_KEY_BASE64:-}"
-unset ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID EXPO_UPDATES_SIGNING_KEY_BASE64
+unset ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID
 
 tag="${1:-}"
 mode="${2:-}"
@@ -96,15 +93,7 @@ done
 # The project and App Store record are set when Polso gets them; refuse placeholders.
 node scripts/release-config.mts
 
-if [ "$mode" = ota ]; then
-  # Store builds take only signed updates, and eas update won't publish without the key. Check it
-  # before anything else runs.
-  if [ -z "$signing_key" ]; then
-    echo "EXPO_UPDATES_SIGNING_KEY_BASE64 is not set; updates can't be signed." >&2
-    exit 1
-  fi
-  printf '%s' "$signing_key" | node scripts/signing-key.mts production
-else
+if [ "$mode" = build ]; then
   # The provisioning profile comes from EAS, where the Expo token can replace it, and a crafted one
   # might run code in this job. Until eas-cli is held to a committed hash of it (#25), no build runs
   # whatever the switch says, not even from a tag on an old commit. The check that fixes #25 brings
@@ -209,10 +198,8 @@ if [ "$mode" = ota ]; then
       exit 1
     fi
   fi
-  printf '%s' "$signing_key" | node scripts/signing-key.mts production "$work/private-key.pem"
   eas update --channel production --platform ios --environment production \
-    --message "$tag $commit $(git log -1 --format=%s)" \
-    --private-key-path "$work/private-key.pem" --non-interactive
+    --message "$tag $commit $(git log -1 --format=%s)" --non-interactive
   report "Commit $short published to $tag's store builds as an update on production."
   exit 0
 fi

@@ -12,9 +12,6 @@ coverage/
 .env.*
 !.env.example
 *.p8
-# Update signing keys; only the certificate in apps/mobile/certs is committed.
-/apps/mobile/keys/
-private-key.pem
 *.p12
 *.mobileprovision
 # Real Health exports never belong in the repo

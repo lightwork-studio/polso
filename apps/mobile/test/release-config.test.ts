@@ -7,20 +7,13 @@ import { committedReleaseProblems, releaseProblems } from "../scripts/release-co
 type SubmitIos = { ascAppId?: string; appleTeamId?: string; groups?: string[] };
 const projectId = "0b8f2c1e-3d4a-4f5b-9c6d-7e8f9a0b1c2d";
 const previewProjectId = "ad043963-e700-48ca-aa55-c7a00387571b";
-const preview = {
-  updates: { codeSigningCertificate: "./certs/certificate.pem" },
-  extra: { eas: { projectId: previewProjectId } },
-};
+const preview = { extra: { eas: { projectId: previewProjectId } } };
 const ready = () => ({
   app: {
     owner: "webertim",
     runtimeVersion: { policy: "fingerprint" } as string | { policy?: string },
     ios: { bundleIdentifier: "app.polso.production" },
-    updates: {
-      url: `https://u.expo.dev/${projectId}`,
-      codeSigningCertificate: "./certs/store-certificate.pem",
-      codeSigningMetadata: { keyid: "store", alg: "rsa-v1_5-sha256" },
-    } as Record<string, unknown>,
+    updates: { url: `https://u.expo.dev/${projectId}` } as { enabled?: boolean; url?: string },
     extra: { eas: { projectId } },
   },
   eas: {
@@ -69,24 +62,11 @@ it("refuses an App Store app that would take Polso Preview's updates or submit a
   ]);
 });
 
-it("refuses an App Store app whose updates Polso Preview's key could sign", () => {
-  const { app, eas } = ready();
-  app.updates.codeSigningCertificate = "./certs/certificate.pem";
-  expect(releaseProblems(app, eas, preview)).toEqual([
-    "The App Store app shares Polso Preview's update signing key.",
-  ]);
-});
-
-it("refuses an App Store app that would run updates from elsewhere or unsigned", () => {
+it("refuses an App Store app that would run updates from elsewhere", () => {
   const other = ready();
   other.app.updates.url = `https://u.expo.dev/${previewProjectId}`;
   expect(releaseProblems(other.app, other.eas, preview)).toEqual([
     "The App Store app doesn't take updates from its own EAS project.",
-  ]);
-  const unsigned = ready();
-  delete unsigned.app.updates.codeSigningCertificate;
-  expect(releaseProblems(unsigned.app, unsigned.eas, preview)).toEqual([
-    "app.polso.production takes updates but has no code-signing certificate.",
   ]);
 });
 

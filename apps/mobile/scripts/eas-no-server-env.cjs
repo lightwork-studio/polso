@@ -1,9 +1,9 @@
 // Loaded into eas-cli by scripts/preflight.sh and scripts/release-store.sh (`node --require`), so
-// every eas command there refuses EAS environment variables. eas-cli hands the variables set on EAS (`eas env`) to the
-// app config, the bundler and every other command it starts. Anyone with the Expo token can set
-// them, so a NODE_OPTIONS set there would run code next to the release keys, and others could
-// change what gets bundled and signed. Polso keeps its build settings in eas.json and sets none on
-// EAS. Each query below that reads variables now fails when EAS returns any, so a variable added
+// every eas command there refuses EAS environment variables. eas-cli hands the variables set on EAS
+// (`eas env`) to the app config, the bundler and every other command it starts. Anyone with the
+// Expo token can set them, so a NODE_OPTIONS set there would run code next to the App Store Connect
+// key, and others could change what gets bundled. Polso keeps its build settings in eas.json and
+// sets none on EAS. Each query below that reads variables now fails when EAS returns any, so a variable added
 // while a run is under way stops it instead of being used.
 "use strict";
 const { createRequire } = require("node:module");

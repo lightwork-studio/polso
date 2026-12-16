@@ -34,12 +34,7 @@
       "typedRoutes": false
     },
     "updates": {
-      "url": "https://u.expo.dev/ad043963-e700-48ca-aa55-c7a00387571b",
-      "codeSigningCertificate": "./certs/certificate.pem",
-      "codeSigningMetadata": {
-        "keyid": "main",
-        "alg": "rsa-v1_5-sha256"
-      }
+      "url": "https://u.expo.dev/ad043963-e700-48ca-aa55-c7a00387571b"
     },
     "owner": "webertim",
     "extra": {
