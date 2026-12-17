@@ -35,7 +35,7 @@ else if (command === "build:list") {
 `;
 
 // Loaded into every node process, in place of the network: an App Store Connect with the group and
-// the build, which answers an addition with TEST_ADDED.
+// the build in the state TEST_STATE, which answers an addition with TEST_ADDED.
 const FAKE_APPLE = `
 import { appendFileSync } from "node:fs";
 globalThis.fetch = async (url, init) => {
@@ -48,13 +48,13 @@ globalThis.fetch = async (url, init) => {
   }
   const data = pathname === "/v1/betaGroups"
     ? [{ id: "group-1", attributes: { name: "Preflight" } }]
-    : [{ id: "build-5", attributes: { processingState: "VALID" } }];
+    : [{ id: "build-5", attributes: { processingState: process.env.TEST_STATE } }];
   return Response.json({ data });
 };
 `;
 
 it.skipIf(process.platform === "win32")(
-  "records a new build on EAS before it adds it to the TestFlight group",
+  "records a build once Apple has processed it, and then adds it to the TestFlight group",
   { timeout: 60_000 },
   () => {
     const work = mkdtempSync(join(tmpdir(), "polso-preflight-build-"));
@@ -97,7 +97,7 @@ it.skipIf(process.platform === "win32")(
       const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
 
       const calls = join(work, "calls.jsonl");
-      const preflight = (added: string) => {
+      const preflight = (added: string, state = "VALID") => {
         rmSync(calls, { force: true });
         const run = spawnSync("bash", [join(cwd, "scripts", "preflight.sh")], {
           encoding: "utf8",
@@ -114,6 +114,7 @@ it.skipIf(process.platform === "win32")(
             TEST_CALLS: calls,
             TEST_IPA: ipa,
             TEST_ADDED: added,
+            TEST_STATE: state,
           },
         });
         const made = readFileSync(calls, "utf8")
@@ -142,8 +143,15 @@ it.skipIf(process.platform === "win32")(
       const refused = preflight("409");
       expect(refused.status).toBe(1);
       expect(refused.stderr).toContain("Apple refused the build: HTTP 409: Not allowed");
-      expect(refused.stderr).toContain(`TestFlight has ${version} (5), but testers don't get it`);
+      expect(refused.stderr).toContain("Add it to the Preflight group in App Store Connect");
       expect(refused.calls.map((call) => call.command).slice(-order.length)).toEqual(order);
+
+      // Recorded, a build no tester can install would make later commits ship as updates to it.
+      const rejected = preflight("204", "INVALID");
+      expect(rejected.status).toBe(1);
+      expect(rejected.stderr).toContain("processing of the build ended as INVALID");
+      expect(rejected.stderr).toContain("the next push to main builds again");
+      expect(rejected.calls.at(-1)?.command).toBe("submit");
     } finally {
       rmSync(work, { recursive: true, force: true });
     }

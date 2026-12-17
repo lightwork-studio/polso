@@ -154,18 +154,33 @@ KEY_PATH="$key" KEY_ID="$asc_key_id" ISSUER_ID="$asc_issuer_id" node -e '
 '
 eas submit --platform ios --profile preview --path "$ipa" --non-interactive
 cp "$backup" eas.json
-# Recorded only once TestFlight has it, under the fingerprint built into the app, which is the
-# runtime version it asks updates for. Later commits with this runtime then ship as updates.
-eas upload --platform ios --build-path "$ipa" --non-interactive
+testflight() {
+  ASC_KEY_PATH="$key" ASC_KEY_ID="$asc_key_id" ASC_ISSUER_ID="$asc_issuer_id" \
+    node scripts/testflight-group.mts "$1" "$ipa" "$runtime"
+}
+by_hand="Add it to the Preflight group in App Store Connect to give it to testers."
+# A build Apple rejects never reaches testers, so it must not be recorded: later commits would ship
+# as updates that no installed app takes.
+if ! testflight wait; then
+  echo "The build isn't recorded on EAS, so the next push to main builds again." >&2
+  exit 1
+fi
+# Recorded under the fingerprint built into the app, which is the runtime version it asks updates
+# for. Later commits with this runtime then ship as updates.
+if ! eas upload --platform ios --build-path "$ipa" --non-interactive; then
+  echo "TestFlight has the build, but it couldn't be recorded on EAS. $by_hand" >&2
+  exit 1
+fi
 # Look it up as later commits will. If the app's runtime isn't the one resolved here, or EAS doesn't
 # list the record, fail now rather than rebuild on every push or publish updates no build takes.
 recorded="$(runner_builds)"
 if [ "$recorded" -eq 0 ]; then
-  echo "TestFlight has the build, but EAS lists no build for runtime $runtime." >&2
+  echo "TestFlight has the build, but EAS lists no build for runtime $runtime. $by_hand" >&2
   exit 1
 fi
-# Last, so that a build Apple doesn't hand to the group is still recorded: later commits then ship as
-# updates to it instead of building again.
-ASC_KEY_PATH="$key" ASC_KEY_ID="$asc_key_id" ASC_ISSUER_ID="$asc_issuer_id" \
-  node scripts/testflight-group.mts "$ipa" "$runtime"
+# Last, so that a build Apple doesn't hand to the group yet is still recorded and isn't built again.
+if ! testflight add; then
+  echo "TestFlight has the build and EAS has recorded it. $by_hand" >&2
+  exit 1
+fi
 report "Commit $commit built and submitted to TestFlight."

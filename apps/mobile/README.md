@@ -44,8 +44,9 @@ reachable. Polso Preview runs on its own: the **Preflight** workflow ships every
   expire after 90), it builds the app on a GitHub macOS runner and submits it to TestFlight. Run
   the workflow by hand with **build** ticked to force a new build.
 - Apple may refuse to add a build to the group for some minutes after processing it, so the
-  workflow asks again for up to 20 minutes. If the run still fails at that step, TestFlight has the
-  build: add it to the group by hand in App Store Connect. A new build isn't needed.
+  workflow asks again for up to 20 minutes. If it still fails there, the log says to add the build
+  to the group by hand in App Store Connect; a new build isn't needed. A build that Apple rejects
+  while processing it is not recorded, so the next push builds again.
 - Only the tip of `main` ships. If the newest commit fails CI, nothing ships until a later one
   passes.
 
