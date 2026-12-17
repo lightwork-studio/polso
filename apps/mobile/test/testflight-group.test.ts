@@ -83,7 +83,7 @@ it("keeps asking until Apple's groups know the build it just processed", async (
     "/v1/builds": {
       "filter[app]": "6843500117",
       "filter[version]": "5",
-      "filter[preReleaseVersion.version]": "0.1.0",
+      "filter[preReleaseVersion.version]": "0.1.0,0.1",
     },
     "/v1/betaGroups": {
       "filter[app]": "6843500117",

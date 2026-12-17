@@ -105,10 +105,12 @@ export function processedBuild(
   request: Request,
   time: Clock = clock,
 ): Promise<string> {
+  // App Store Connect may list 0.1.0 as 0.1. Both name the same release.
+  const versions = [...new Set([version, version.replace(/\.0$/, "")])].join(",");
   const path = `/v1/builds?${query({
     "filter[app]": appId,
     "filter[version]": build,
-    "filter[preReleaseVersion.version]": version,
+    "filter[preReleaseVersion.version]": versions,
   })}`;
   return retry(async () => {
     const builds = await ask(request, "GET", path);

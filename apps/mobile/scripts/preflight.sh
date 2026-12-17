@@ -162,7 +162,7 @@ by_hand="Add it to the Preflight group in App Store Connect to give it to tester
 # A build Apple rejects never reaches testers, so it must not be recorded: later commits would ship
 # as updates that no installed app takes.
 if ! testflight wait; then
-  echo "The build isn't recorded on EAS, so the next push to main builds again." >&2
+  echo "This build isn't recorded on EAS. For a new one, run Preflight with build ticked." >&2
   exit 1
 fi
 # Recorded under the fingerprint built into the app, which is the runtime version it asks updates
@@ -173,9 +173,8 @@ if ! eas upload --platform ios --build-path "$ipa" --non-interactive; then
 fi
 # Look it up as later commits will. If the app's runtime isn't the one resolved here, or EAS doesn't
 # list the record, fail now rather than rebuild on every push or publish updates no build takes.
-recorded="$(runner_builds)"
-if [ "$recorded" -eq 0 ]; then
-  echo "TestFlight has the build, but EAS lists no build for runtime $runtime. $by_hand" >&2
+if ! recorded="$(runner_builds)" || [ "$recorded" -eq 0 ]; then
+  echo "TestFlight has the build, but EAS doesn't list it for runtime $runtime. $by_hand" >&2
   exit 1
 fi
 # Last, so that a build Apple doesn't hand to the group yet is still recorded and isn't built again.

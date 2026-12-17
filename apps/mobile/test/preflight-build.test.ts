@@ -23,14 +23,17 @@ const FAKE_PNPM = `#!/usr/bin/env node
 const fs = require("node:fs");
 const [command, ...args] = process.argv.slice(7);
 const call = { command };
-if (command === "submit") call.submit = JSON.parse(fs.readFileSync("eas.json", "utf8")).submit.preview.ios;
 const before = fs.existsSync(process.env.TEST_CALLS) ? fs.readFileSync(process.env.TEST_CALLS, "utf8") : "";
+if (command === "submit") call.submit = JSON.parse(fs.readFileSync("eas.json", "utf8")).submit.preview.ios;
 fs.appendFileSync(process.env.TEST_CALLS, JSON.stringify(call) + "\\n");
+const uploaded = before.includes('"upload"');
+// EAS fails at this command from the upload on.
+if (command === process.env.TEST_EAS_FAILS && (uploaded || command === "upload")) process.exit(1);
 if (command === "env:exec") console.log(JSON.stringify({ runtimeVersion: "native-runtime" }));
 else if (command === "build") fs.copyFileSync(process.env.TEST_IPA, args[args.indexOf("--output") + 1]);
 else if (command === "build:list") {
   const build = { status: "FINISHED", createdAt: new Date().toISOString() };
-  console.log(JSON.stringify(before.includes('"upload"') ? [build] : []));
+  console.log(JSON.stringify(uploaded ? [build] : []));
 } else if (!["submit", "upload"].includes(command)) process.exit(2);
 `;
 
@@ -97,7 +100,7 @@ it.skipIf(process.platform === "win32")(
       const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
 
       const calls = join(work, "calls.jsonl");
-      const preflight = (added: string, state = "VALID") => {
+      const preflight = (added: string, { state = "VALID", easFails = "" } = {}) => {
         rmSync(calls, { force: true });
         const run = spawnSync("bash", [join(cwd, "scripts", "preflight.sh")], {
           encoding: "utf8",
@@ -115,6 +118,7 @@ it.skipIf(process.platform === "win32")(
             TEST_IPA: ipa,
             TEST_ADDED: added,
             TEST_STATE: state,
+            TEST_EAS_FAILS: easFails,
           },
         });
         const made = readFileSync(calls, "utf8")
@@ -147,11 +151,19 @@ it.skipIf(process.platform === "win32")(
       expect(refused.calls.map((call) => call.command).slice(-order.length)).toEqual(order);
 
       // Recorded, a build no tester can install would make later commits ship as updates to it.
-      const rejected = preflight("204", "INVALID");
+      const rejected = preflight("204", { state: "INVALID" });
       expect(rejected.status).toBe(1);
       expect(rejected.stderr).toContain("processing of the build ended as INVALID");
-      expect(rejected.stderr).toContain("the next push to main builds again");
+      expect(rejected.stderr).toContain("run Preflight with build ticked");
       expect(rejected.calls.at(-1)?.command).toBe("submit");
+
+      // Testers don't have the build either when EAS fails after Apple processed it.
+      for (const easFails of ["upload", "build:list"]) {
+        const unrecorded = preflight("204", { easFails });
+        expect(unrecorded.status, easFails).toBe(1);
+        expect(unrecorded.stderr).toContain("Add it to the Preflight group in App Store Connect");
+        expect(unrecorded.calls.at(-1)?.command).toBe(easFails);
+      }
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
