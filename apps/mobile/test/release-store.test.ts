@@ -45,7 +45,7 @@ for (const arg of rest) {
   if (command === "install" || !arg.startsWith("--")) continue;
   if (!known?.includes(arg.slice(2))) { console.error("Nonexistent flag: " + arg); process.exit(2); }
 }
-const call = { command, args: rest, embedded: process.env.EAS_UPDATE_UPLOAD_EMBEDDED_BUNDLE, doctorOff: process.env.EAS_BUILD_DISABLE_EXPO_DOCTOR_STEP, secrets, variant: process.env.POLSO_APP_VARIANT,
+const call = { command, args: rest, embedded: process.env.EAS_UPDATE_UPLOAD_EMBEDDED_BUNDLE, doctorOff: process.env.EAS_BUILD_DISABLE_EXPO_DOCTOR_STEP, plugin: process.env.EAS_LOCAL_BUILD_PLUGIN_PATH, secrets, variant: process.env.POLSO_APP_VARIANT,
   version: process.env.POLSO_STORE_VERSION, cwd: process.cwd() };
 if (command === "submit") call.submit = JSON.parse(fs.readFileSync("eas.json", "utf8")).submit.production.ios;
 if (command === "submit") call.ascKey = fs.readFileSync(call.submit.ascApiKeyPath, "utf8");
@@ -85,12 +85,11 @@ const easFlags = JSON.stringify(
   ),
 );
 
-function setUp({ profilePinned = false } = {}) {
+function setUp() {
   const work = mkdtempSync(join(tmpdir(), "polso-store-release-"));
   const cwd = join(work, "mobile");
   const bin = join(work, "bin");
   mkdirSync(join(cwd, "scripts"), { recursive: true });
-  mkdirSync(join(cwd, "certs"));
   mkdirSync(bin);
   // store-build-info.mts reads the build with a library of eas-cli. Beside the repository, so git
   // never sees it.
@@ -110,10 +109,6 @@ function setUp({ profilePinned = false } = {}) {
   writeFileSync(join(cwd, "eas.json"), easJson);
   const ipa = join(work, "built.ipa");
   writeFileSync(ipa, storeIpa());
-  // Stands in for the pinned provisioning profile builds wait for (#25). Fixes don't need it.
-  if (profilePinned) {
-    writeFileSync(join(cwd, "certs", "store-profile.sha256"), `${"0".repeat(64)}\n`);
-  }
   writeFileSync(join(bin, "pnpm"), FAKE_PNPM, { mode: 0o755 });
 
   const git = (...args: string[]) =>
@@ -164,17 +159,11 @@ function setUp({ profilePinned = false } = {}) {
   return { work, cwd, git, release, easJson, ipa };
 }
 
-it("keeps App Store builds off until the provisioning profile is pinned", () => {
-  // The file alone protects nothing. Whoever adds it must also make eas-cli check the profile
-  // against it (#25), and then replaces this test with one of that check.
-  expect(existsSync(new URL("certs/store-profile.sha256", mobile))).toBe(false);
-});
-
 it.skipIf(process.platform === "win32")(
   "builds the tag's own commit for the App Store and records it for later fixes",
   { timeout: 60_000 },
   () => {
-    const { work, cwd, git, release, easJson, ipa } = setUp({ profilePinned: true });
+    const { work, cwd, git, release, easJson, ipa } = setUp();
     try {
       const build = release("build");
       expect(build.status, build.stderr).toBe(0);
@@ -187,11 +176,13 @@ it.skipIf(process.platform === "win32")(
       ]);
       const [, store, submit] = build.calls;
       expect(store.args).toEqual(
-        expect.arrayContaining(["--profile", "production", "--local", "--non-interactive"]),
+        expect.arrayContaining(["--profile", "production", "--local", "--freeze-credentials"]),
       );
       expect(store).toMatchObject({ variant: "production", version: "1.2.3" });
       // Otherwise the build fetches an unpinned eas-cli and expo-doctor and runs them with the Expo token.
       expect(store).toMatchObject({ embedded: "0", doctorOff: "1" });
+      // The build runs the pinned plugin, after the check of the provisioning profile.
+      expect(store.plugin).toBe(join(store.cwd, "scripts", "eas-local-build.cjs"));
       // The App Store key reaches only the upload, as a file named in eas.json for this run.
       expect(submit.submit).toMatchObject({ ascAppId: "6847780291", ascApiKeyId: "ASCKEYID01" });
       expect(submit.ascKey).toContain("BEGIN PRIVATE KEY");
@@ -214,16 +205,6 @@ it.skipIf(process.platform === "win32")(
         expect(refused.calls.map((call) => call.command)).not.toContain("submit");
       }
       writeFileSync(ipa, storeIpa());
-
-      // Without the pinned profile nothing is built, whatever the switch says.
-      const pin = join(cwd, "certs", "store-profile.sha256");
-      const pinned = readFileSync(pin);
-      rmSync(pin);
-      const unpinned = release("build");
-      expect(unpinned.status).toBe(1);
-      expect(unpinned.stderr).toContain("the provisioning profile isn't pinned yet");
-      expect(unpinned.calls).toEqual([]);
-      writeFileSync(pin, pinned);
 
       // Tagged below a release that is already out, it could never take a fix.
       git("tag", "v1.3.0");
@@ -380,7 +361,7 @@ it.skipIf(process.platform === "win32")(
   "takes only app settings from eas.json, never credentials or shell setup",
   { timeout: 60_000 },
   () => {
-    const { work, cwd, release, easJson } = setUp({ profilePinned: true });
+    const { work, cwd, release, easJson } = setUp();
     try {
       const notTaken = "for production, which the release does not take from it.";
       for (const [key, value, message] of [
