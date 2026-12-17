@@ -11,6 +11,7 @@ export const CHANNEL = "preflight";
 
 export interface AppConfig {
   owner?: string;
+  version?: string;
   runtimeVersion?: string | { policy?: string };
   ios?: { bundleIdentifier?: string };
   updates?: { enabled?: boolean; url?: string };

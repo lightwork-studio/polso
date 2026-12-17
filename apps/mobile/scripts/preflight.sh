@@ -130,7 +130,8 @@ if [ -n "${POLSO_DECIDED_RUNTIME:-}" ] && [ "$POLSO_DECIDED_RUNTIME" != "$runtim
 fi
 
 echo "No build for this runtime yet; building here and submitting to TestFlight."
-# The submission key is added to eas.json for this run only.
+# The submission key is added to eas.json for this run only, and the group is taken out: eas submit
+# asks Apple to add the build to it only once, often too early (#28), and then fails.
 backup="$(mktemp)"
 work="$(mktemp -d)"
 ipa="$work/PolsoPreview.ipa"
@@ -142,8 +143,9 @@ key="$work/asc-api-key.p8"
 KEY_PATH="$key" KEY_ID="$asc_key_id" ISSUER_ID="$asc_issuer_id" node -e '
   const fs = require("fs");
   const config = JSON.parse(fs.readFileSync("eas.json", "utf8"));
+  const { groups: _group, ...ios } = config.submit.preview.ios;
   config.submit.preview.ios = {
-    ...config.submit.preview.ios,
+    ...ios,
     ascApiKeyPath: process.env.KEY_PATH,
     ascApiKeyId: process.env.KEY_ID,
     ascApiKeyIssuerId: process.env.ISSUER_ID,
@@ -151,6 +153,7 @@ KEY_PATH="$key" KEY_ID="$asc_key_id" ISSUER_ID="$asc_issuer_id" node -e '
   fs.writeFileSync("eas.json", JSON.stringify(config, null, 2) + "\n");
 '
 eas submit --platform ios --profile preview --path "$ipa" --non-interactive
+cp "$backup" eas.json
 # Recorded only once TestFlight has it, under the fingerprint built into the app, which is the
 # runtime version it asks updates for. Later commits with this runtime then ship as updates.
 eas upload --platform ios --build-path "$ipa" --non-interactive
@@ -161,4 +164,8 @@ if [ "$recorded" -eq 0 ]; then
   echo "TestFlight has the build, but EAS lists no build for runtime $runtime." >&2
   exit 1
 fi
+# Last, so that a build Apple doesn't hand to the group is still recorded: later commits then ship as
+# updates to it instead of building again.
+ASC_KEY_PATH="$key" ASC_KEY_ID="$asc_key_id" ASC_ISSUER_ID="$asc_issuer_id" \
+  node scripts/testflight-group.mts "$ipa" "$runtime"
 report "Commit $commit built and submitted to TestFlight."
