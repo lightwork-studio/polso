@@ -24,6 +24,11 @@ const fs = require("node:fs");
 const [command, ...args] = process.argv.slice(7);
 const call = { command };
 const before = fs.existsSync(process.env.TEST_CALLS) ? fs.readFileSync(process.env.TEST_CALLS, "utf8") : "";
+if (command === "build") call.env = {
+  plugin: process.env.EAS_LOCAL_BUILD_PLUGIN_PATH,
+  embedded: process.env.EAS_UPDATE_UPLOAD_EMBEDDED_BUNDLE,
+  doctorOff: process.env.EAS_BUILD_DISABLE_EXPO_DOCTOR_STEP,
+};
 if (command === "submit") call.submit = JSON.parse(fs.readFileSync("eas.json", "utf8")).submit.preview.ios;
 fs.appendFileSync(process.env.TEST_CALLS, JSON.stringify(call) + "\\n");
 const uploaded = before.includes('"upload"');
@@ -132,6 +137,13 @@ it.skipIf(process.platform === "win32")(
       const run = preflight("204");
       expect(run.status, run.stderr).toBe(0);
       expect(run.calls.map((call) => call.command).slice(-order.length)).toEqual(order);
+      // The build runs the pinned plugin, after the check of the provisioning profile, and without
+      // the steps that download another eas-cli and expo-doctor.
+      expect(run.calls.find((call) => call.command === "build").env).toEqual({
+        plugin: expect.stringMatching(/\/mobile\/scripts\/eas-local-build\.cjs$/),
+        embedded: "0",
+        doctorOff: "1",
+      });
       // eas submit would ask Apple to add the build once, often too early, and fail (#28).
       const submit = run.calls.find((call) => call.command === "submit").submit;
       expect(submit).toMatchObject({ ascAppId: "6843500117", ascApiKeyId: "ASCKEYID01" });

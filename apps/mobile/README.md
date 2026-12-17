@@ -79,11 +79,12 @@ Enterprise plans, and Polso uses the Free plan.
   `scripts/release-store.sh` loads `scripts/eas-no-server-env.cjs`, which makes eas-cli fail
   whenever EAS returns any, so a variable added with the token can't run code next to the App Store
   Connect key or change what gets built.
-- **Build jobs:** `eas build --local` downloads `eas-cli-local-build-plugin` at the version eas-cli
-  names, with dependencies the lockfile doesn't pin. Polso Preview's builds also download and run
-  the latest `expo-doctor` and another eas-cli. Someone with the Expo token might also run code in a
-  build job through the provisioning profile stored on EAS, so `scripts/release-store.sh` refuses
-  every App Store build until [#25](https://github.com/lightwork-studio/polso/issues/25) is fixed.
+- **Provisioning profiles:** builds get theirs from EAS, where the Expo token can replace it, and a
+  crafted one might run code in the build job. `scripts/eas-local-build.cjs` refuses every profile
+  whose SHA-256 isn't in `certs/provisioning-profiles.json`. After renewing a profile (they last a
+  year), download it from Apple's developer site, not from EAS, and commit the output of
+  `shasum -a 256 <file>` there. The same script starts the build plugin the lockfile pins, where
+  `eas build --local` would download one.
 
 **If the token leaks:**
 
@@ -114,10 +115,6 @@ Builds of Polso Preview made between 13 and 16 December 2026 embed a code-signin
 refuse unsigned updates. They need the next build from TestFlight.
 
 ## App Store
-
-**Don't push a release tag yet.** Builds are refused until
-[#25](https://github.com/lightwork-studio/polso/issues/25) is fixed. A tag on a commit from before
-the fix can never be built, and tags can't be moved or reused.
 
 The **App Store** workflow releases Polso, the App Store app, from `main`. It runs only in
 `lightwork-studio/polso`, and only while `POLSO_APP_STORE_ENABLED` is `true` in the `app-store`

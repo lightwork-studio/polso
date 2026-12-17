@@ -137,6 +137,11 @@ work="$(mktemp -d)"
 ipa="$work/PolsoPreview.ipa"
 cp eas.json "$backup"
 trap 'cp "$backup" eas.json; rm -rf "$backup" "$work"' EXIT
+# As in release-store.sh: the pinned build plugin and provisioning profile, and no unpinned downloads
+# that would run with the Expo token.
+export EAS_LOCAL_BUILD_PLUGIN_PATH="$PWD/scripts/eas-local-build.cjs"
+export EAS_UPDATE_UPLOAD_EMBEDDED_BUNDLE=0
+export EAS_BUILD_DISABLE_EXPO_DOCTOR_STEP=1
 eas build --platform ios --profile preview --local --non-interactive --output "$ipa"
 key="$work/asc-api-key.p8"
 (umask 077 && printf '%s\n' "$asc_key" > "$key")
