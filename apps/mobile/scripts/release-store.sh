@@ -213,7 +213,9 @@ export EAS_LOCAL_BUILD_PLUGIN_PATH="$PWD/scripts/eas-local-build.cjs"
 # another eas-cli, to record the embedded bundle on EAS, and expo-doctor, before the app is built.
 export EAS_UPDATE_UPLOAD_EMBEDDED_BUNDLE=0
 export EAS_BUILD_DISABLE_EXPO_DOCTOR_STEP=1
-eas build --platform ios --profile production --local --non-interactive --output "$ipa"
+# Frozen: eas-cli fails on a bad profile instead of replacing it on EAS with one that isn't pinned.
+eas build --platform ios --profile production --local --non-interactive --freeze-credentials \
+  --output "$ipa"
 # Checked before the upload, since App Store Connect keeps whatever it gets.
 build_number="$(node scripts/store-build-info.mts "$ipa" "${tag#v}" "$runtime")"
 key="$work/asc-api-key.p8"

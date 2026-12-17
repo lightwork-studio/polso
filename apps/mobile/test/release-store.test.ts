@@ -176,7 +176,7 @@ it.skipIf(process.platform === "win32")(
       ]);
       const [, store, submit] = build.calls;
       expect(store.args).toEqual(
-        expect.arrayContaining(["--profile", "production", "--local", "--non-interactive"]),
+        expect.arrayContaining(["--profile", "production", "--local", "--freeze-credentials"]),
       );
       expect(store).toMatchObject({ variant: "production", version: "1.2.3" });
       // Otherwise the build fetches an unpinned eas-cli and expo-doctor and runs them with the Expo token.

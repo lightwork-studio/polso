@@ -82,8 +82,8 @@ Enterprise plans, and Polso uses the Free plan.
 - **Provisioning profiles:** builds get theirs from EAS, where the Expo token can replace it, and a
   crafted one might run code in the build job. `scripts/eas-local-build.cjs` refuses every profile
   whose SHA-256 isn't in `certs/provisioning-profiles.json`. After renewing a profile (they last a
-  year), download it from Apple's developer site, not from EAS, and commit the output of
-  `shasum -a 256 <file>` there. The same script starts the build plugin the lockfile pins, where
+  year), commit the SHA-256 of the file Apple issued (`shasum -a 256 <file>`) there, not one read
+  from EAS or from the log of a refused build. The same script starts the build plugin the lockfile pins, where
   `eas build --local` would download one.
 
 **If the token leaks:**
