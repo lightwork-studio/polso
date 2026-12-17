@@ -1,17 +1,11 @@
 // Checks that Polso, the App Store app, is set up to release before scripts/release-store.sh
-// builds, submits or publishes anything: the app is linked to its own EAS project and takes only
-// updates signed with its certificate, the production build profile builds it on the production
-// channel for the store, and the submission names its App Store Connect record and team.
+// builds, submits or publishes anything: the app is linked to its own EAS project and takes updates
+// from it, the production build profile builds it on the production channel for the store, and the
+// submission names its App Store Connect record and team.
 // Run: `node scripts/release-config.mts`.
-import { X509Certificate } from "node:crypto";
-import { readFileSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import {
-  type AppConfig,
-  committedConfig,
-  type EasJson,
-  updateSigningProblems,
-} from "./preflight-config.mts";
+import { type AppConfig, committedConfig, type EasJson } from "./preflight-config.mts";
 
 export const RELEASE_CHANNEL = "production";
 export const RELEASE_BUNDLE_ID = "app.polso.production";
@@ -21,26 +15,12 @@ type ReleaseEasJson = EasJson & {
   submit?: Record<string, { ios?: { appleTeamId?: string } }>;
 };
 
-/** The public key of the certificate an app embeds, or undefined when it has none to read. */
-function certificateKey(app: AppConfig): string | undefined {
-  const path = app.updates?.codeSigningCertificate;
-  if (!path) return undefined;
-  try {
-    const file = readFileSync(new URL(path, new URL("../", import.meta.url)));
-    return new X509Certificate(file).publicKey
-      .export({ type: "spki", format: "der" })
-      .toString("base64");
-  } catch {
-    return undefined;
-  }
-}
-
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
  * What stops Polso from releasing to the App Store; empty when nothing does. `preview` is the
- * preview app's resolved configuration: the App Store app must share neither its project nor its
- * signing key, or a preflight run, which needs no approval, could update App Store users' apps.
+ * preview app's resolved configuration: the App Store app must not share its project, or preflight,
+ * which needs no approval, would update App Store users' apps by mistake.
  */
 export function releaseProblems(app: AppConfig, eas: ReleaseEasJson, preview: AppConfig): string[] {
   const problems: string[] = [];
@@ -54,12 +34,6 @@ export function releaseProblems(app: AppConfig, eas: ReleaseEasJson, preview: Ap
     app.updates?.url !== `https://u.expo.dev/${projectId}`
   ) {
     problems.push("The App Store app doesn't take updates from its own EAS project.");
-  } else {
-    problems.push(...updateSigningProblems(app));
-    const key = certificateKey(app);
-    if (key !== undefined && key === certificateKey(preview)) {
-      problems.push("The App Store app shares Polso Preview's update signing key.");
-    }
   }
   // release-store.sh finds the store build an update is for by fingerprint, which is the runtime
   // version only under this policy.

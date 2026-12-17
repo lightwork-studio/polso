@@ -3,9 +3,7 @@ name: Preflight
 # over-the-air update when a build for its runtime exists, otherwise a new build on macOS
 # (apps/mobile/scripts/preflight.sh). Runs only in lightwork-studio/polso, only after CI passed
 # on a push to main, and only while POLSO_PREFLIGHT_ENABLED is true in the polso-preflight
-# environment, which holds the release credentials and admits main alone. Polso Preview runs only
-# updates signed with the code-signing key in that environment, which only the two steps that
-# can publish an update get.
+# environment, which holds the release credentials and admits main alone.
 on:
   workflow_run:
     workflows: [CI]
@@ -114,7 +112,6 @@ jobs:
         working-directory: apps/mobile
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-          EXPO_UPDATES_SIGNING_KEY_BASE64: ${{ secrets.EXPO_UPDATES_SIGNING_KEY_BASE64 }}
           PREFLIGHT_SHA: ${{ steps.target.outputs.sha }}
           FORCE_BUILD: ${{ inputs.build == true }}
         run: ./scripts/preflight.sh
@@ -149,12 +146,11 @@ jobs:
         working-directory: apps/mobile
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-          # The script takes these out of the environment and writes each key to a file only for
-          # the upload or the update that needs it.
+          # The script takes these out of the environment and writes the key to a file only for
+          # the upload.
           ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
-          EXPO_UPDATES_SIGNING_KEY_BASE64: ${{ secrets.EXPO_UPDATES_SIGNING_KEY_BASE64 }}
           PREFLIGHT_SHA: ${{ needs.decide.outputs.sha }}
           FORCE_BUILD: ${{ inputs.build == true }}
           POLSO_BUILD_HERE: "true"

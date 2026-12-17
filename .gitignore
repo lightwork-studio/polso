@@ -12,7 +12,7 @@ coverage/
 .env.*
 !.env.example
 *.p8
-# Update signing keys; only the certificate in apps/mobile/certs is committed.
+# The update signing keys Polso used in December 2026.
 /apps/mobile/keys/
 private-key.pem
 *.p12

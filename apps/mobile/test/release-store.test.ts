@@ -19,26 +19,6 @@ import { storeIpa } from "./store-ipa";
 const require = createRequire(import.meta.url);
 const mobile = new URL("../", import.meta.url);
 
-// A throwaway code-signing pair, made the way expo-updates makes them.
-const codeSigning = createRequire(require.resolve("expo-updates/package.json"))(
-  "@expo/code-signing-certificates",
-);
-function throwawayPair() {
-  const keyPair = codeSigning.generateKeyPair();
-  const now = new Date();
-  const certificate = codeSigning.generateSelfSignedCodeSigningCertificate({
-    keyPair,
-    validityNotBefore: now,
-    validityNotAfter: new Date(now.getTime() + 24 * 60 * 60 * 1000),
-    commonName: "Polso test",
-  });
-  return {
-    certificatePem: codeSigning.convertCertificateToCertificatePEM(certificate) as string,
-    privateKeyPem: codeSigning.convertKeyPairToPEM(keyPair).privateKeyPEM as string,
-  };
-}
-const base64 = (pem: string) => Buffer.from(pem).toString("base64");
-
 // Stands in for pnpm and for eas-cli, which only counts when started with the guard against
 // variables set on EAS: records each call with what it could see, and answers like EAS. A checkout's runtime version is the content of its runtime.txt, if it has one.
 const FAKE_PNPM = `#!/usr/bin/env node
@@ -56,7 +36,7 @@ else {
   }
 }
 const flag = (name) => rest[rest.indexOf(name) + 1];
-const secrets = ["ASC_API_KEY_P8", "ASC_API_KEY_ID", "ASC_API_ISSUER_ID", "EXPO_UPDATES_SIGNING_KEY_BASE64"]
+const secrets = ["ASC_API_KEY_P8", "ASC_API_KEY_ID", "ASC_API_ISSUER_ID"]
   .filter((name) => process.env[name] !== undefined);
 const runtime = fs.existsSync("runtime.txt") ? fs.readFileSync("runtime.txt", "utf8").trim() : "native-runtime";
 // eas-cli refuses a flag its command doesn't have, so this does too, from eas-cli's own list.
@@ -67,7 +47,6 @@ for (const arg of rest) {
 }
 const call = { command, args: rest, embedded: process.env.EAS_UPDATE_UPLOAD_EMBEDDED_BUNDLE, doctorOff: process.env.EAS_BUILD_DISABLE_EXPO_DOCTOR_STEP, secrets, variant: process.env.POLSO_APP_VARIANT,
   version: process.env.POLSO_STORE_VERSION, cwd: process.cwd() };
-if (command === "update") call.key = fs.readFileSync(flag("--private-key-path"), "utf8");
 if (command === "submit") call.submit = JSON.parse(fs.readFileSync("eas.json", "utf8")).submit.production.ios;
 if (command === "submit") call.ascKey = fs.readFileSync(call.submit.ascApiKeyPath, "utf8");
 fs.appendFileSync(process.env.TEST_CALLS, JSON.stringify(call) + "\\n");
@@ -113,13 +92,13 @@ function setUp({ profilePinned = false } = {}) {
   mkdirSync(join(cwd, "scripts"), { recursive: true });
   mkdirSync(join(cwd, "certs"));
   mkdirSync(bin);
-  // signing-key.mts checks with eas-cli's own library. Beside the repository, so git never sees it.
+  // store-build-info.mts reads the build with a library of eas-cli. Beside the repository, so git
+  // never sees it.
   symlinkSync(fileURLToPath(new URL("node_modules", mobile)), join(work, "node_modules"), "dir");
   for (const script of [
     "release-store.sh",
     "release-config.mts",
     "preflight-config.mts",
-    "signing-key.mts",
     "eas-no-server-env.cjs",
     "store-build-info.mts",
   ]) {
@@ -131,10 +110,6 @@ function setUp({ profilePinned = false } = {}) {
   writeFileSync(join(cwd, "eas.json"), easJson);
   const ipa = join(work, "built.ipa");
   writeFileSync(ipa, storeIpa());
-  const pair = throwawayPair();
-  const previewPair = throwawayPair();
-  writeFileSync(join(cwd, "certs", "store-certificate.pem"), pair.certificatePem);
-  writeFileSync(join(cwd, "certs", "certificate.pem"), previewPair.certificatePem);
   // Stands in for the pinned provisioning profile builds wait for (#25). Fixes don't need it.
   if (profilePinned) {
     writeFileSync(join(cwd, "certs", "store-profile.sha256"), `${"0".repeat(64)}\n`);
@@ -168,7 +143,6 @@ function setUp({ profilePinned = false } = {}) {
           ASC_API_KEY_P8: "-----BEGIN PRIVATE KEY-----\nasc\n-----END PRIVATE KEY-----",
           ASC_API_KEY_ID: "ASCKEYID01",
           ASC_API_ISSUER_ID: "issuer",
-          EXPO_UPDATES_SIGNING_KEY_BASE64: base64(pair.privateKeyPem),
           POLSO_APPROVED_STORE_TAG: "v1.2.3",
           POLSO_STORE_TAG_COMMIT: git("rev-parse", "v1.2.3"),
           TEST_CALLS: calls,
@@ -187,7 +161,7 @@ function setUp({ profilePinned = false } = {}) {
       : [];
     return { ...run, calls: made };
   };
-  return { work, cwd, git, release, easJson, ipa, pair, previewPair };
+  return { work, cwd, git, release, easJson, ipa };
 }
 
 it("keeps App Store builds off until the provisioning profile is pinned", () => {
@@ -285,10 +259,10 @@ it.skipIf(process.platform === "win32")(
 );
 
 it.skipIf(process.platform === "win32")(
-  "publishes a fix only to the approved release, signed, and only for its native layer",
+  "publishes a fix only to the approved release, and only for its native layer",
   { timeout: 60_000 },
   () => {
-    const { work, git, release, pair, previewPair } = setUp();
+    const { work, git, release } = setUp();
     try {
       git("commit", "-q", "--allow-empty", "-m", "Fix");
       const finished = '[{"status":"FINISHED","isForIosSimulator":false}]';
@@ -306,28 +280,12 @@ it.skipIf(process.platform === "win32")(
         expect.arrayContaining(["--channel", "production", "--environment", "production"]),
       );
       expect(update).toMatchObject({ variant: "production", version: "1.2.3", secrets: [] });
-      // eas update signs with the key from the environment, written out as PEM for the call only.
-      expect(update.key).toBe(pair.privateKeyPem);
-      const keyPath = update.args[update.args.indexOf("--private-key-path") + 1];
-      expect(existsSync(keyPath)).toBe(false);
-      expect(ota.stdout).not.toContain(pair.privateKeyPem.split("\r\n")[1]);
+      // EAS refuses to publish a signed update on the plan Polso uses.
+      expect(update.args).not.toContain("--private-key-path");
 
       const refusals = [
         [{ POLSO_APPROVED_STORE_TAG: "v1.2.2" }, "Updates go only to the approved release"],
         [{ POLSO_APPROVED_STORE_TAG: undefined }, "Updates go only to the approved release"],
-        [
-          { EXPO_UPDATES_SIGNING_KEY_BASE64: undefined },
-          "EXPO_UPDATES_SIGNING_KEY_BASE64 is not set",
-        ],
-        [
-          { EXPO_UPDATES_SIGNING_KEY_BASE64: base64(throwawayPair().privateKeyPem) },
-          "doesn't match the app's code-signing certificate",
-        ],
-        // Polso Preview's key, which preflight holds without an approval, signs no store update.
-        [
-          { EXPO_UPDATES_SIGNING_KEY_BASE64: base64(previewPair.privateKeyPem) },
-          "doesn't match the app's code-signing certificate",
-        ],
         [{ TEST_BUILDS: "[]" }, "No App Store build has runtime native-runtime"],
         [{ TEST_BUILDS: '[{"status":"IN_PROGRESS"}]' }, "No App Store build has runtime"],
       ] as const;
