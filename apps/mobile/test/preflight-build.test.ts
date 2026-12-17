@@ -1,0 +1,171 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, it } from "vitest";
+import { storeIpa } from "./store-ipa";
+
+const mobile = new URL("../", import.meta.url);
+
+// Stands in for `pnpm exec node --require <guard> <eas-cli> <command>`: records each eas command and
+// answers as EAS does, listing a build only once it was uploaded.
+const FAKE_PNPM = `#!/usr/bin/env node
+const fs = require("node:fs");
+const [command, ...args] = process.argv.slice(7);
+const call = { command };
+const before = fs.existsSync(process.env.TEST_CALLS) ? fs.readFileSync(process.env.TEST_CALLS, "utf8") : "";
+if (command === "submit") call.submit = JSON.parse(fs.readFileSync("eas.json", "utf8")).submit.preview.ios;
+fs.appendFileSync(process.env.TEST_CALLS, JSON.stringify(call) + "\\n");
+const uploaded = before.includes('"upload"');
+// EAS fails at this command from the upload on.
+if (command === process.env.TEST_EAS_FAILS && (uploaded || command === "upload")) process.exit(1);
+if (command === "env:exec") console.log(JSON.stringify({ runtimeVersion: "native-runtime" }));
+else if (command === "build") fs.copyFileSync(process.env.TEST_IPA, args[args.indexOf("--output") + 1]);
+else if (command === "build:list") {
+  const build = { status: "FINISHED", createdAt: new Date().toISOString() };
+  console.log(JSON.stringify(uploaded ? [build] : []));
+} else if (!["submit", "upload"].includes(command)) process.exit(2);
+`;
+
+// Loaded into every node process, in place of the network: an App Store Connect with the group and
+// the build in the state TEST_STATE, which answers an addition with TEST_ADDED.
+const FAKE_APPLE = `
+import { appendFileSync } from "node:fs";
+globalThis.fetch = async (url, init) => {
+  const { hostname, pathname } = new URL(url);
+  if (hostname !== "api.appstoreconnect.apple.com") throw new Error("Unexpected request: " + url);
+  if (init.method === "POST") {
+    appendFileSync(process.env.TEST_CALLS, JSON.stringify({ command: "add", pathname, body: JSON.parse(init.body) }) + "\\n");
+    const status = Number(process.env.TEST_ADDED);
+    return new Response(status === 204 ? null : '{"errors":[{"detail":"Not allowed"}]}', { status });
+  }
+  const data = pathname === "/v1/betaGroups"
+    ? [{ id: "group-1", attributes: { name: "Preflight" } }]
+    : [{ id: "build-5", attributes: { processingState: process.env.TEST_STATE } }];
+  return Response.json({ data });
+};
+`;
+
+it.skipIf(process.platform === "win32")(
+  "records a build once Apple has processed it, and then adds it to the TestFlight group",
+  { timeout: 60_000 },
+  () => {
+    const work = mkdtempSync(join(tmpdir(), "polso-preflight-build-"));
+    try {
+      const cwd = join(work, "mobile");
+      const bin = join(work, "bin");
+      mkdirSync(bin);
+      mkdirSync(cwd);
+      // testflight-group.mts reads the build with a library of eas-cli.
+      symlinkSync(
+        fileURLToPath(new URL("node_modules", mobile)),
+        join(work, "node_modules"),
+        "dir",
+      );
+      for (const path of ["scripts", "app.json", "app.config.js", "eas.json"]) {
+        cpSync(new URL(path, mobile), join(cwd, path), { recursive: true });
+      }
+      const easJson = readFileSync(join(cwd, "eas.json"), "utf8");
+      const { version } = JSON.parse(readFileSync(join(cwd, "app.json"), "utf8")).expo;
+      const ipa = join(work, "built.ipa");
+      writeFileSync(ipa, storeIpa({ bundleId: "app.polso.preview", version, build: "5" }));
+      writeFileSync(join(bin, "pnpm"), FAKE_PNPM, { mode: 0o755 });
+      const fakeApple = join(work, "apple.mjs");
+      writeFileSync(fakeApple, FAKE_APPLE);
+      for (const args of [
+        ["init", "-q", "-b", "main"],
+        ["add", "."],
+        [
+          "-c",
+          "user.name=Test",
+          "-c",
+          "user.email=test@example.invalid",
+          "commit",
+          "-qm",
+          "Change",
+        ],
+      ]) {
+        execFileSync("git", args, { cwd });
+      }
+      const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+
+      const calls = join(work, "calls.jsonl");
+      const preflight = (added: string, { state = "VALID", easFails = "" } = {}) => {
+        rmSync(calls, { force: true });
+        const run = spawnSync("bash", [join(cwd, "scripts", "preflight.sh")], {
+          encoding: "utf8",
+          env: {
+            NODE_ENV: "test",
+            PATH: `${bin}:${process.env.PATH}`,
+            HOME: work,
+            CI: "true",
+            POLSO_BUILD_HERE: "true",
+            ASC_API_KEY_P8: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+            ASC_API_KEY_ID: "ASCKEYID01",
+            ASC_API_ISSUER_ID: "issuer",
+            NODE_OPTIONS: `--import ${fakeApple}`,
+            TEST_CALLS: calls,
+            TEST_IPA: ipa,
+            TEST_ADDED: added,
+            TEST_STATE: state,
+            TEST_EAS_FAILS: easFails,
+          },
+        });
+        const made = readFileSync(calls, "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line));
+        return { ...run, calls: made };
+      };
+
+      const order = ["build", "submit", "upload", "build:list", "add"];
+      const run = preflight("204");
+      expect(run.status, run.stderr).toBe(0);
+      expect(run.calls.map((call) => call.command).slice(-order.length)).toEqual(order);
+      // eas submit would ask Apple to add the build once, often too early, and fail (#28).
+      const submit = run.calls.find((call) => call.command === "submit").submit;
+      expect(submit).toMatchObject({ ascAppId: "6843500117", ascApiKeyId: "ASCKEYID01" });
+      expect(submit).not.toHaveProperty("groups");
+      expect(run.calls.at(-1)).toEqual({
+        command: "add",
+        pathname: "/v1/builds/build-5/relationships/betaGroups",
+        body: { data: [{ type: "betaGroups", id: "group-1" }] },
+      });
+      expect(readFileSync(join(cwd, "eas.json"), "utf8")).toBe(easJson);
+
+      // Testers don't have this build, so the run fails and says what to do, but it is recorded.
+      const refused = preflight("409");
+      expect(refused.status).toBe(1);
+      expect(refused.stderr).toContain("Apple refused the build: HTTP 409: Not allowed");
+      expect(refused.stderr).toContain("Add it to the Preflight group in App Store Connect");
+      expect(refused.calls.map((call) => call.command).slice(-order.length)).toEqual(order);
+
+      // Recorded, a build no tester can install would make later commits ship as updates to it.
+      const rejected = preflight("204", { state: "INVALID" });
+      expect(rejected.status).toBe(1);
+      expect(rejected.stderr).toContain("processing of the build ended as INVALID");
+      expect(rejected.stderr).toContain("run Preflight with build ticked");
+      expect(rejected.calls.at(-1)?.command).toBe("submit");
+
+      // Testers don't have the build either when EAS fails after Apple processed it.
+      for (const easFails of ["upload", "build:list"]) {
+        const unrecorded = preflight("204", { easFails });
+        expect(unrecorded.status, easFails).toBe(1);
+        expect(unrecorded.stderr).toContain("Add it to the Preflight group in App Store Connect");
+        expect(unrecorded.calls.at(-1)?.command).toBe(easFails);
+      }
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  },
+);
