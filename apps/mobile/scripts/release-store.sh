@@ -37,8 +37,9 @@ if [ "$mode" != build ] && [ "$mode" != ota ]; then
   exit 1
 fi
 
-# The lockfile pins eas-cli and everything it loads, since it runs with the release credentials. As in preflight.sh, every eas command refuses variables set on EAS, which anyone with the Expo
-# token can add and which eas-cli would hand to the processes it starts here.
+# The lockfile pins eas-cli and everything it loads, since it runs with the release credentials. As
+# in preflight.sh, every eas command refuses variables set on EAS, which anyone with the Expo token
+# can add and which eas-cli would hand to the processes it starts here.
 eas() {
   pnpm exec node --require "$PWD/scripts/eas-no-server-env.cjs" node_modules/eas-cli/bin/run "$@"
 }
