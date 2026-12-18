@@ -121,6 +121,7 @@ it.skipIf(process.platform === "win32")(
         ["other runtime", { github: [record("other-runtime")] }],
         ["old", { github: [record("native-runtime", 81)] }],
         ["recorded late", { github: [record("native-runtime", 81, 1)] }],
+        ["processed in the future", { github: [record("native-runtime", -10, 1)] }],
         ["on EAS after the switch", { eas: [{ status: "FINISHED", createdAt: ago(1) }] }],
       ];
       for (const [name, runs] of needBuilds) {

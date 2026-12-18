@@ -290,8 +290,6 @@ it.skipIf(process.platform === "win32")(
         [{ POLSO_APPROVED_STORE_TAG: undefined }, "Updates go only to the approved release"],
         [{ TEST_RECORDS: "[]" }, "No App Store build has runtime native-runtime"],
         [{ TEST_RECORDS: records("other-runtime") }, "No App Store build has runtime"],
-        // When the records can't be read, nothing ships.
-        [{ TEST_GH_FAILS: "1" }, ""],
       ] as const;
       for (const [env, message] of refusals) {
         const refused = release("ota", { TEST_RECORDS: finished, ...env });
@@ -299,6 +297,10 @@ it.skipIf(process.platform === "win32")(
         expect(refused.stderr).toContain(message);
         expect(refused.calls.map((call) => call.command)).not.toContain("update");
       }
+      // When the records can't be read, nothing ships: the run stops at the lookup.
+      const unread = release("ota", { TEST_RECORDS: finished, TEST_GH_FAILS: "1" });
+      expect(unread.status).toBe(1);
+      expect(unread.calls.at(-1)?.command).toBe("gh");
 
       // The approved release's runtime comes from the tag's own commit, installed beside the fix
       // in a worktree that is gone afterwards.

@@ -80,7 +80,9 @@ echo "Commit $commit, iOS runtime version $runtime"
 count_builds() {
   node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{
     const ok=new Set(["NEW","IN_QUEUE","IN_PROGRESS","FINISHED"]);
-    const fresh=(b)=>Date.now()-Date.parse(b.createdAt)<80*24*60*60*1000;
+    const age=(b)=>Date.now()-Date.parse(b.createdAt);
+    // A time to come would count forever; a few minutes of clock skew are fine.
+    const fresh=(b)=>age(b)>-10*60*1000&&age(b)<80*24*60*60*1000;
     console.log(JSON.parse(s||"[]").filter(b=>ok.has(b.status)&&!b.isForIosSimulator&&fresh(b)).length)})'
 }
 
