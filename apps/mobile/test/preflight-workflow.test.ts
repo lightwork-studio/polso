@@ -22,3 +22,25 @@ it("hands the release credentials only to the steps that check or use them", () 
   for (const line of lines) expect(line).toMatch(/^ {10}([A-Z0-9_]+): \$\{\{ secrets\.\1 \}\}$/);
   expect(workflow).not.toMatch(/tojson\(\s*secrets|secrets\s*\[|secrets:\s*inherit/i);
 });
+
+it("lets only the record job write build records, and it runs no code from the repository", () => {
+  const jobs: Record<string, string> = Object.fromEntries(
+    workflow
+      .slice(workflow.indexOf("\njobs:\n"))
+      .split(/\n(?= {2}[\w-]+:\n)/)
+      .slice(1)
+      .map((job) => [job.trim().split(":")[0], job]),
+  );
+  expect(Object.keys(jobs)).toEqual(["decide", "build", "record"]);
+  for (const [name, job] of Object.entries(jobs)) {
+    expect(job.includes("deployments: write"), name).toBe(name === "record");
+  }
+  const { record } = jobs;
+  // No environment, secrets, checkout or action: only the check of its input and the gh call.
+  expect(record).not.toMatch(/environment:|secrets\.|uses:|checkout|\.\/scripts\//i);
+  expect(record).toMatch(/^ {4}permissions:\n {6}deployments: write\n {4}steps:/m);
+  // Also after a failed addition to the TestFlight group: that build mustn't be made again.
+  expect(record).toContain("if: ${{ !cancelled() && needs.build.outputs.built != '' }}");
+  expect(record).toContain("-f environment=polso-preflight -f task=ios-build");
+  expect(jobs.build).toContain("built: ${{ steps.build.outputs.built }}");
+});

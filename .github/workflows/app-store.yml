@@ -126,6 +126,8 @@ jobs:
     timeout-minutes: 120
     permissions:
       contents: read
+    outputs:
+      built: ${{ steps.build.outputs.built }}
     steps:
       - name: Check the switch
         id: enabled
@@ -167,6 +169,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
         if: steps.enabled.outputs.on == 'true'
       - name: Build and upload to App Store Connect
+        id: build
         if: steps.enabled.outputs.on == 'true'
         working-directory: apps/mobile
         env:
@@ -180,6 +183,34 @@ jobs:
           POLSO_STORE_TAG_COMMIT: ${{ needs.verify.outputs.tag_commit }}
         run: ./scripts/release-store.sh "$RELEASE_TAG" build
 
+  # Records the build App Store Connect just got, so fixes for its runtime can ship as updates. It
+  # is a job of its own because build runs dependency code, which must not get a token that can
+  # write. If it fails, re-run it alone: without the record, no fix for this release can ship.
+  record:
+    needs: [verify, build]
+    if: needs.build.outputs.built != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      deployments: write
+    steps:
+      - name: Record the build's runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNTIME: ${{ needs.build.outputs.built }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          SHA: ${{ needs.verify.outputs.tag_commit }}
+        run: |
+          if [[ ! "$RUNTIME" =~ ^[0-9a-f]{40}$ ]] || [[ ! "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Not a runtime version and commit: $RUNTIME, $SHA" >&2
+            exit 1
+          fi
+          # release-store.sh looks it up by this environment and task.
+          gh api "repos/$GITHUB_REPOSITORY/deployments" --jq .url \
+            -f ref="$SHA" -f environment=app-store -f task=ios-build \
+            -f description="Polso $TAG build in App Store Connect" -f "payload[runtime]=$RUNTIME" \
+            -f "payload[tag]=$TAG" -F auto_merge=false -F 'required_contexts[]'
+
   # Publishes an approved fix as an update. Needs no build and no App Store key.
   update:
     needs: verify
@@ -189,6 +220,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      deployments: read
     steps:
       - name: Check the switch
         id: enabled
@@ -229,6 +261,8 @@ jobs:
         working-directory: apps/mobile
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          # Reads which store builds the record job recorded.
+          GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.verify.outputs.tag }}
           POLSO_STORE_TAG_COMMIT: ${{ needs.verify.outputs.tag_commit }}
           POLSO_APPROVED_STORE_TAG: ${{ vars.POLSO_APPROVED_STORE_TAG }}

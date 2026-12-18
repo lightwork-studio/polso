@@ -9,9 +9,12 @@
 # use no EAS build credits. Elsewhere in CI the script only says that a build is needed
 # (`build=true` in GITHUB_OUTPUT) and the Preflight workflow runs it again on macOS with
 # POLSO_BUILD_HERE=true. That run decides afresh, so a build that landed meanwhile gets an update.
+# Once Apple has processed a new build, the script reports its runtime (`built` in GITHUB_OUTPUT),
+# and the workflow's record job records it on GitHub for later runs to find.
 #
-# Needs EXPO_TOKEN. A build also needs ASC_API_KEY_P8 (the App Store Connect API key's contents),
-# ASC_API_KEY_ID and ASC_API_ISSUER_ID. They are taken out of the environment first, so no command
+# Needs EXPO_TOKEN, and GH_TOKEN to read those records (outside CI, gh's own login reads them). A
+# build also needs ASC_API_KEY_P8 (the App Store Connect API key's contents), ASC_API_KEY_ID and
+# ASC_API_ISSUER_ID. These and GH_TOKEN are taken out of the environment first, so no other command
 # run here gets them, and the key is written to a file outside the project only for the upload.
 # That keeps it from being captured by accident, not from a hostile dependency: the build runs on
 # the same runner as the same user, with EXPO_TOKEN and the signing certificate it needs anyway.
@@ -24,7 +27,9 @@ cd "$(dirname "$0")/.."
 asc_key="${ASC_API_KEY_P8:-}"
 asc_key_id="${ASC_API_KEY_ID:-}"
 asc_issuer_id="${ASC_API_ISSUER_ID:-}"
-unset ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID
+gh_token="${GH_TOKEN:-}"
+unset ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID GH_TOKEN
+repo="${GITHUB_REPOSITORY:-lightwork-studio/polso}"
 
 # The lockfile pins eas-cli and everything it loads, since it runs with the release credentials.
 # Every eas command refuses variables set on EAS, which anyone with the Expo token can add and which
@@ -81,18 +86,29 @@ count_builds() {
 
 # A build that is queued or running counts too: an update published now reaches it once installed.
 # Builds made on EAS's servers carry the runtime version and channel. Builds made on a runner are
-# recorded after they reach TestFlight (`eas upload` below) with only their fingerprint, which is
-# the runtime version.
-runner_builds() {
-  eas build:list --platform ios --fingerprint-hash "$runtime" --limit 50 --json --non-interactive |
+# recorded on GitHub once Apple has processed them (the workflow's record job), as deployments to
+# polso-preflight of the task ios-build, with the runtime version. Until 2026-12-17 they were
+# recorded on EAS (`eas upload`) with only their fingerprint, which is the runtime version; EAS
+# refuses those records once the account's free builds for the month are used up (#33).
+gh_api() {
+  if [ -n "$gh_token" ]; then GH_TOKEN="$gh_token" gh api "$@"; else gh api "$@"; fi
+}
+github_builds() {
+  gh_api "repos/$repo/deployments?environment=polso-preflight&task=ios-build&per_page=100" |
+    RUNTIME="$runtime" node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{
+      const builds=JSON.parse(s).filter(d=>d.payload?.runtime===process.env.RUNTIME)
+        .map(d=>({status:"FINISHED",createdAt:d.created_at}));
+      process.stdout.write(JSON.stringify(builds))})' |
     count_builds
 }
 usable_builds=0
 if [ "${FORCE_BUILD:-false}" != "true" ]; then
   server_builds="$(eas build:list --platform ios --channel preflight --runtime-version "$runtime" \
     --limit 50 --json --non-interactive | count_builds)"
-  runner_count="$(runner_builds)"
-  usable_builds="$((server_builds + runner_count))"
+  eas_records="$(eas build:list --platform ios --fingerprint-hash "$runtime" --limit 50 --json \
+    --non-interactive | count_builds)"
+  github_records="$(github_builds)"
+  usable_builds="$((server_builds + eas_records + github_records))"
 fi
 
 report() {
@@ -123,6 +139,7 @@ fi
 : "${asc_key:?A new build needs ASC_API_KEY_P8}"
 : "${asc_key_id:?A new build needs ASC_API_KEY_ID}"
 : "${asc_issuer_id:?A new build needs ASC_API_ISSUER_ID}"
+: "${GITHUB_OUTPUT:?A new build is recorded through GITHUB_OUTPUT, which the workflow sets}"
 # The decide job resolved the runtime on Linux. If macOS resolves another, every later push needs
 # this job to publish its update: still correct, but slow.
 if [ -n "${POLSO_DECIDED_RUNTIME:-}" ] && [ "$POLSO_DECIDED_RUNTIME" != "$runtime" ]; then
@@ -167,25 +184,18 @@ testflight() {
 by_hand="Add it to the Preflight group in App Store Connect to give it to testers."
 # A build Apple rejects never reaches testers, so it must not be recorded: later commits would ship
 # as updates that no installed app takes.
+# `wait` also checks that the runtime built into the app is the one resolved here, the one it asks
+# updates for.
 if ! testflight wait; then
-  echo "This build isn't recorded on EAS. For a new one, run Preflight with build ticked." >&2
+  echo "This build isn't recorded. For a new one, run Preflight with build ticked." >&2
   exit 1
 fi
-# Recorded under the fingerprint built into the app, which is the runtime version it asks updates
-# for. Later commits with this runtime then ship as updates.
-if ! eas upload --platform ios --build-path "$ipa" --non-interactive; then
-  echo "TestFlight has the build, but it couldn't be recorded on EAS. $by_hand" >&2
-  exit 1
-fi
-# Look it up as later commits will. If the app's runtime isn't the one resolved here, or EAS doesn't
-# list the record, fail now rather than rebuild on every push or publish updates no build takes.
-if ! recorded="$(runner_builds)" || [ "$recorded" -eq 0 ]; then
-  echo "TestFlight has the build, but EAS doesn't list it for runtime $runtime. $by_hand" >&2
-  exit 1
-fi
-# Last, so that a build Apple doesn't hand to the group yet is still recorded and isn't built again.
+# Reported for the record job, which runs even if adding the build to the group fails below, so a
+# build Apple doesn't hand to the group yet isn't built again. Later commits with this runtime then
+# ship as updates.
+printf 'built=%s\n' "$runtime" >> "$GITHUB_OUTPUT"
 if ! testflight add; then
-  echo "TestFlight has the build and EAS has recorded it. $by_hand" >&2
+  echo "TestFlight has the build, and the workflow's record job records it. $by_hand" >&2
   exit 1
 fi
 report "Commit $commit built and submitted to TestFlight."

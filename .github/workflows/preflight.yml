@@ -37,6 +37,7 @@ jobs:
     permissions:
       actions: read
       contents: read
+      deployments: read
     outputs:
       build: ${{ steps.deploy.outputs.build }}
       runtime: ${{ steps.deploy.outputs.runtime }}
@@ -112,6 +113,8 @@ jobs:
         working-directory: apps/mobile
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          # Reads which builds the record job recorded.
+          GH_TOKEN: ${{ github.token }}
           PREFLIGHT_SHA: ${{ steps.target.outputs.sha }}
           FORCE_BUILD: ${{ inputs.build == true }}
         run: ./scripts/preflight.sh
@@ -127,6 +130,9 @@ jobs:
     timeout-minutes: 120
     permissions:
       contents: read
+      deployments: read
+    outputs:
+      built: ${{ steps.build.outputs.built }}
     # One group with decide: both can publish updates, which must go out in commit order.
     concurrency:
       group: preflight
@@ -143,9 +149,12 @@ jobs:
           node-version-file: .node-version
       - run: pnpm install --frozen-lockfile
       - name: Build and submit to TestFlight, or publish an update
+        id: build
         working-directory: apps/mobile
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          # Reads which builds the record job recorded.
+          GH_TOKEN: ${{ github.token }}
           # The script takes these out of the environment and writes the key to a file only for
           # the upload.
           ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
@@ -163,3 +172,32 @@ jobs:
             exit 0
           fi
           ./scripts/preflight.sh
+
+  # Records the build Apple just processed, so later pushes with its runtime ship as updates. It is
+  # a job of its own because build runs dependency code, which must not get a token that can write.
+  # It runs even when adding the build to the TestFlight group failed: testers can still get that
+  # build by hand, and it mustn't be built again. If it fails, re-run it alone: without the record,
+  # the next push builds again.
+  record:
+    needs: [decide, build]
+    if: ${{ !cancelled() && needs.build.outputs.built != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      deployments: write
+    steps:
+      - name: Record the build's runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNTIME: ${{ needs.build.outputs.built }}
+          SHA: ${{ needs.decide.outputs.sha }}
+        run: |
+          if [[ ! "$RUNTIME" =~ ^[0-9a-f]{40}$ ]] || [[ ! "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Not a runtime version and commit: $RUNTIME, $SHA" >&2
+            exit 1
+          fi
+          # preflight.sh looks it up by this environment and task.
+          gh api "repos/$GITHUB_REPOSITORY/deployments" --jq .url \
+            -f ref="$SHA" -f environment=polso-preflight -f task=ios-build \
+            -f description="Polso Preview build on TestFlight" -f "payload[runtime]=$RUNTIME" \
+            -F auto_merge=false -F 'required_contexts[]'

@@ -89,3 +89,20 @@ it("ships nothing while the switch is off, even after approval", () => {
     for (const step of rest) expect(step, name).toContain("if: steps.enabled.outputs.on == 'true'");
   }
 });
+
+it("lets only the record job write build records, and it runs no code from the repository", () => {
+  const all = jobs(workflow);
+  expect(Object.keys(all)).toEqual(["verify", "build", "record", "update"]);
+  for (const [name, job] of Object.entries(all)) {
+    expect(job.includes("deployments: write"), name).toBe(name === "record");
+  }
+  // No environment, secrets, checkout or action: only the check of its input and the gh call.
+  expect(all.record).not.toMatch(/environment:|secrets\.|uses:|checkout|\.\/scripts\//i);
+  expect(all.record).toMatch(/^ {4}permissions:\n {6}deployments: write\n {4}steps:/m);
+  expect(all.record).toContain("if: needs.build.outputs.built != ''");
+  expect(all.record).toContain("-f environment=app-store -f task=ios-build");
+  // Under the tag's commit, the one that was built.
+  expect(all.record).toContain("SHA: ${{ needs.verify.outputs.tag_commit }}");
+  expect(all.record).toContain('-f ref="$SHA"');
+  expect(all.build).toContain("built: ${{ steps.build.outputs.built }}");
+});
