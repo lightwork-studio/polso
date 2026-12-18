@@ -87,9 +87,11 @@ count_builds() {
 # A build that is queued or running counts too: an update published now reaches it once installed.
 # Builds made on EAS's servers carry the runtime version and channel. Builds made on a runner are
 # recorded on GitHub once Apple has processed them (the workflow's record job), as deployments to
-# polso-preflight of the task ios-build, with the runtime version. Until 2026-12-17 they were
-# recorded on EAS (`eas upload`) with only their fingerprint, which is the runtime version; EAS
-# refuses those records once the account's free builds for the month are used up (#33).
+# polso-preflight of the task ios-build, with the runtime version and the time Apple had processed
+# the build, from which its 80 days count. Until 2026-12-17 they were recorded on EAS (`eas upload`)
+# with only their fingerprint, which is the runtime version. EAS refuses those records once the
+# account's free builds for the month are used up (#33), so only older ones count: anyone with the
+# Expo token could add a new one.
 gh_api() {
   if [ -n "$gh_token" ]; then GH_TOKEN="$gh_token" gh api "$@"; else gh api "$@"; fi
 }
@@ -97,7 +99,7 @@ github_builds() {
   gh_api "repos/$repo/deployments?environment=polso-preflight&task=ios-build&per_page=100" |
     RUNTIME="$runtime" node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{
       const builds=JSON.parse(s).filter(d=>d.payload?.runtime===process.env.RUNTIME)
-        .map(d=>({status:"FINISHED",createdAt:d.created_at}));
+        .map(d=>({status:"FINISHED",createdAt:d.payload.processed??d.created_at}));
       process.stdout.write(JSON.stringify(builds))})' |
     count_builds
 }
@@ -106,7 +108,11 @@ if [ "${FORCE_BUILD:-false}" != "true" ]; then
   server_builds="$(eas build:list --platform ios --channel preflight --runtime-version "$runtime" \
     --limit 50 --json --non-interactive | count_builds)"
   eas_records="$(eas build:list --platform ios --fingerprint-hash "$runtime" --limit 50 --json \
-    --non-interactive | count_builds)"
+    --non-interactive |
+    node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{
+      const before=Date.parse("2026-12-18T00:00:00Z");
+      process.stdout.write(JSON.stringify(JSON.parse(s||"[]").filter(b=>Date.parse(b.createdAt)<before)))})' |
+    count_builds)"
   github_records="$(github_builds)"
   usable_builds="$((server_builds + eas_records + github_records))"
 fi
@@ -193,7 +199,7 @@ fi
 # Reported for the record job, which runs even if adding the build to the group fails below, so a
 # build Apple doesn't hand to the group yet isn't built again. Later commits with this runtime then
 # ship as updates.
-printf 'built=%s\n' "$runtime" >> "$GITHUB_OUTPUT"
+printf 'built=%s\nprocessed=%s\n' "$runtime" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 if ! testflight add; then
   echo "TestFlight has the build, and the workflow's record job records it. $by_hand" >&2
   exit 1

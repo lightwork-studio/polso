@@ -44,8 +44,9 @@ reachable. Polso Preview runs on its own: the **Preflight** workflow ships every
   expire after 90), it builds the app on a GitHub macOS runner and submits it to TestFlight. Run
   the workflow by hand with **build** ticked to force a new build.
 - Once Apple has processed a new build, the workflow's `record` job records it as a GitHub
-  deployment to `polso-preflight`, with its runtime version, and later runs look builds up there.
-  If that job fails, re-run it alone; without the record, the next push builds again.
+  deployment to `polso-preflight`, with its runtime version and when Apple processed it, and later
+  runs look builds up there. If that job fails, re-run it alone; without the record, the next push
+  builds again. Builds recorded on EAS before 2026-12-18 still count.
 - Apple may refuse to add a build to the group for some minutes after processing it, so the
   workflow asks again for up to 20 minutes. If it still fails there, the log says to add the build
   to the group by hand in App Store Connect; a new build isn't needed. A build that Apple rejects

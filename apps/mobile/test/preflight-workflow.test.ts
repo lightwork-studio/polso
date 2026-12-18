@@ -32,15 +32,24 @@ it("lets only the record job write build records, and it runs no code from the r
       .map((job) => [job.trim().split(":")[0], job]),
   );
   expect(Object.keys(jobs)).toEqual(["decide", "build", "record"]);
-  for (const [name, job] of Object.entries(jobs)) {
-    expect(job.includes("deployments: write"), name).toBe(name === "record");
-  }
-  const { record } = jobs;
-  // No environment, secrets, checkout or action: only the check of its input and the gh call.
+  // Each job names every permission it gets; only record may write, and only deployments.
+  const permissions = (job = "") => job.match(/^ {4}permissions:\n((?: {6}.+\n)+)/m)?.[1];
+  expect(permissions(jobs.decide)).toBe(
+    "      actions: read\n      contents: read\n      deployments: read\n",
+  );
+  expect(permissions(jobs.build)).toBe("      contents: read\n      deployments: read\n");
+  expect(permissions(jobs.record)).toBe("      deployments: write\n");
+  expect(workflow).toMatch(/^permissions:\n {2}contents: read\n(?! )/m);
+  const record = jobs.record ?? "";
+  // No environment, secrets, checkout or action: only the check of its input and the gh call,
+  // which takes its input from env, never from an expression pasted into the script.
   expect(record).not.toMatch(/environment:|secrets\.|uses:|checkout|\.\/scripts\//i);
-  expect(record).toMatch(/^ {4}permissions:\n {6}deployments: write\n {4}steps:/m);
+  expect(record.slice(record.indexOf("run: |"))).not.toContain("${{");
   // Also after a failed addition to the TestFlight group: that build mustn't be made again.
   expect(record).toContain("if: ${{ !cancelled() && needs.build.outputs.built != '' }}");
   expect(record).toContain("-f environment=polso-preflight -f task=ios-build");
+  // Under the commit decide picked, the one that was built.
+  expect(record).toContain("SHA: ${{ needs.decide.outputs.sha }}");
+  expect(record).toContain('-f ref="$SHA"');
   expect(jobs.build).toContain("built: ${{ steps.build.outputs.built }}");
 });

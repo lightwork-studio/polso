@@ -145,7 +145,9 @@ it.skipIf(process.platform === "win32")(
       expect(run.status, run.stderr).toBe(0);
       expect(run.calls.map((call) => call.command).slice(-order.length)).toEqual(order);
       // The record job records the build on GitHub, under the runtime built into it.
-      expect(run.output).toBe("built=native-runtime\n");
+      expect(run.output).toMatch(
+        /^built=native-runtime\nprocessed=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\n$/,
+      );
       // Nothing eas-cli starts gets the GitHub token.
       for (const call of run.calls) expect(call.ghToken, call.command).toBeUndefined();
       // The build runs the pinned plugin, after the check of the provisioning profile, and without
@@ -174,7 +176,7 @@ it.skipIf(process.platform === "win32")(
       expect(refused.stderr).toContain("Apple refused the build: HTTP 409: Not allowed");
       expect(refused.stderr).toContain("Add it to the Preflight group in App Store Connect");
       expect(refused.calls.map((call) => call.command).slice(-order.length)).toEqual(order);
-      expect(refused.output).toBe("built=native-runtime\n");
+      expect(refused.output).toMatch(/^built=native-runtime\n/);
 
       // Recorded, a build no tester can install would make later commits ship as updates to it.
       const rejected = preflight("204", { state: "INVALID" });

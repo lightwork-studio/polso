@@ -93,13 +93,22 @@ it("ships nothing while the switch is off, even after approval", () => {
 it("lets only the record job write build records, and it runs no code from the repository", () => {
   const all = jobs(workflow);
   expect(Object.keys(all)).toEqual(["verify", "build", "record", "update"]);
-  for (const [name, job] of Object.entries(all)) {
-    expect(job.includes("deployments: write"), name).toBe(name === "record");
-  }
-  // No environment, secrets, checkout or action: only the check of its input and the gh call.
+  // Each job names every permission it gets; only record may write, and only deployments.
+  const permissions = (job = "") => job.match(/^ {4}permissions:\n((?: {6}.+\n)+)/m)?.[1];
+  expect(permissions(all.verify)).toBe(
+    "      actions: read\n      contents: read\n      pull-requests: read\n",
+  );
+  expect(permissions(all.build)).toBe("      contents: read\n");
+  expect(permissions(all.record)).toBe("      deployments: write\n");
+  expect(permissions(all.update)).toBe("      contents: read\n      deployments: read\n");
+  expect(workflow).toMatch(/^permissions:\n {2}contents: read\n(?! )/m);
+  // No environment, secrets, checkout or action: only the check of its input and the gh call,
+  // which takes its input from env, never from an expression pasted into the script.
   expect(all.record).not.toMatch(/environment:|secrets\.|uses:|checkout|\.\/scripts\//i);
-  expect(all.record).toMatch(/^ {4}permissions:\n {6}deployments: write\n {4}steps:/m);
-  expect(all.record).toContain("if: needs.build.outputs.built != ''");
+  const recordJob = all.record ?? "";
+  expect(recordJob.slice(recordJob.indexOf("run: |"))).not.toContain("${{");
+  // Also if the build job failed after the upload: re-running it would upload again.
+  expect(all.record).toContain("if: ${{ !cancelled() && needs.build.outputs.built != '' }}");
   expect(all.record).toContain("-f environment=app-store -f task=ios-build");
   // Under the tag's commit, the one that was built.
   expect(all.record).toContain("SHA: ${{ needs.verify.outputs.tag_commit }}");

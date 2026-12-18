@@ -133,6 +133,7 @@ jobs:
       deployments: read
     outputs:
       built: ${{ steps.build.outputs.built }}
+      processed: ${{ steps.build.outputs.processed }}
     # One group with decide: both can publish updates, which must go out in commit order.
     concurrency:
       group: preflight
@@ -190,14 +191,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUNTIME: ${{ needs.build.outputs.built }}
+          PROCESSED: ${{ needs.build.outputs.processed }}
           SHA: ${{ needs.decide.outputs.sha }}
         run: |
-          if [[ ! "$RUNTIME" =~ ^[0-9a-f]{40}$ ]] || [[ ! "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "Not a runtime version and commit: $RUNTIME, $SHA" >&2
+          if [[ ! "$RUNTIME" =~ ^[0-9a-f]{40}$ ]] || [[ ! "$SHA" =~ ^[0-9a-f]{40}$ ]] ||
+            [[ ! "$PROCESSED" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
+            echo "Not a runtime version, commit and time: $RUNTIME, $SHA, $PROCESSED" >&2
             exit 1
           fi
-          # preflight.sh looks it up by this environment and task.
+          # preflight.sh looks it up by this environment and task, and counts the build's 80 days
+          # from when Apple had processed it, even if this job is re-run later.
           gh api "repos/$GITHUB_REPOSITORY/deployments" --jq .url \
             -f ref="$SHA" -f environment=polso-preflight -f task=ios-build \
             -f description="Polso Preview build on TestFlight" -f "payload[runtime]=$RUNTIME" \
-            -F auto_merge=false -F 'required_contexts[]'
+            -f "payload[processed]=$PROCESSED" -F auto_merge=false -F 'required_contexts[]'

@@ -188,7 +188,8 @@ jobs:
   # write. If it fails, re-run it alone: without the record, no fix for this release can ship.
   record:
     needs: [verify, build]
-    if: needs.build.outputs.built != ''
+    # Also if the build job fails after the upload: re-running it would upload again.
+    if: ${{ !cancelled() && needs.build.outputs.built != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
