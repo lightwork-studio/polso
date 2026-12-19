@@ -2,8 +2,9 @@
 # Releases Polso, the App Store app, for the App Store workflow (.github/workflows/app-store.yml).
 #
 #   release-store.sh vX.Y.Z build   Builds the tag's commit on this macOS runner (`eas build
-#                                   --local`), uploads it to App Store Connect, and records it on
-#                                   EAS under its fingerprint, the runtime version updates name.
+#                                   --local`), uploads it to App Store Connect, and reports its
+#                                   fingerprint, the runtime version updates name (`built` in
+#                                   GITHUB_OUTPUT). The workflow's record job records it on GitHub.
 #   release-store.sh vX.Y.Z ota     Publishes the checked-out commit, a fix on top of the release
 #                                   App Review approved, as an update on the production channel,
 #                                   for the store builds with the same native layer.
@@ -14,9 +15,11 @@
 #
 # Needs EXPO_TOKEN. A build also needs the App Store key: ASC_API_KEY_P8 (the key file's
 # contents), ASC_API_KEY_ID and ASC_API_ISSUER_ID. An update needs POLSO_APPROVED_STORE_TAG, the
-# release App Review approved. The App Store key is taken out of the environment first, so no
-# command run here gets it, and is written to a file outside the project only for the upload. As in
-# preflight.sh, that keeps it from being captured by accident, not from a hostile dependency.
+# release App Review approved, and GH_TOKEN to read the build records (outside CI, gh's own login
+# reads them). The App Store key and GH_TOKEN are taken out of the environment first, so no other
+# command run here gets them, and the key is written to a file outside the project only for the
+# upload. As in preflight.sh, that keeps it from being captured by accident, not from a hostile
+# dependency.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -24,7 +27,9 @@ cd "$(dirname "$0")/.."
 asc_key="${ASC_API_KEY_P8:-}"
 asc_key_id="${ASC_API_KEY_ID:-}"
 asc_issuer_id="${ASC_API_ISSUER_ID:-}"
-unset ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID
+gh_token="${GH_TOKEN:-}"
+unset ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID GH_TOKEN
+repo="${GITHUB_REPOSITORY:-lightwork-studio/polso}"
 
 tag="${1:-}"
 mode="${2:-}"
@@ -134,13 +139,13 @@ fi
 short="$(git rev-parse --short HEAD)"
 echo "Release $tag, commit $short, mode $mode, iOS runtime version $runtime"
 
-# Finished store builds recorded under this runtime. Release builds are made on a runner and
-# recorded after App Store Connect has them (`eas upload` below), with only their fingerprint,
-# which is the runtime version.
+# Store builds recorded under this runtime. The workflow's record job records each build once App
+# Store Connect has it, as a deployment to app-store of the task ios-build, with the runtime version.
 recorded_builds() {
-  eas build:list --platform ios --fingerprint-hash "$runtime" --limit 50 --json --non-interactive |
-    node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{
-      console.log(JSON.parse(s||"[]").filter(b=>b.status==="FINISHED"&&!b.isForIosSimulator).length)})'
+  local url="repos/$repo/deployments?environment=app-store&task=ios-build&per_page=100"
+  if [ -n "$gh_token" ]; then GH_TOKEN="$gh_token" gh api "$url"; else gh api "$url"; fi |
+    RUNTIME="$runtime" node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{
+      console.log(JSON.parse(s).filter(d=>d.payload?.runtime===process.env.RUNTIME).length)})'
 }
 
 if [ "$mode" = ota ]; then
@@ -165,7 +170,9 @@ if [ "$mode" = ota ]; then
     echo "This commit's runtime is $runtime, but $tag's is ${release_runtime:-unknown}: it changes the native layer, which needs a new release." >&2
     exit 1
   fi
-  if [ "$(recorded_builds)" -eq 0 ]; then
+  # Assigned first, so a failed lookup stops the run instead of reading as a count.
+  recorded="$(recorded_builds)"
+  if [ "$recorded" -eq 0 ]; then
     echo "No App Store build has runtime $runtime, so no installed app could take this update." >&2
     exit 1
   fi
@@ -199,6 +206,7 @@ if [ "${CI:-}" != "true" ]; then
   echo "App Store builds run from the App Store workflow only." >&2
   exit 1
 fi
+: "${GITHUB_OUTPUT:?A build is recorded through GITHUB_OUTPUT, which the workflow sets}"
 
 echo "Building $tag here and uploading it to App Store Connect."
 # The submission key is added to eas.json for this run only.
@@ -232,13 +240,9 @@ KEY_PATH="$key" KEY_ID="$asc_key_id" ISSUER_ID="$asc_issuer_id" node -e '
   fs.writeFileSync("eas.json", JSON.stringify(config, null, 2) + "\n");
 '
 eas submit --platform ios --profile production --path "$ipa" --non-interactive
-# Recorded only once App Store Connect has it, under the fingerprint built into the app, so fixes
-# for this runtime can find it. If EAS doesn't list the record, fail now: no fix could ship.
-eas upload --platform ios --build-path "$ipa" --non-interactive
-if [ "$(recorded_builds)" -eq 0 ]; then
-  echo "App Store Connect has the build, but EAS lists no build for runtime $runtime." >&2
-  exit 1
-fi
+# Reported only once App Store Connect has it, with the runtime built into the app (checked above),
+# so the record job records it and fixes for this runtime can find it.
+printf 'built=%s\n' "$runtime" >> "$GITHUB_OUTPUT"
 # Other credentials can upload builds for this app too, preflight's among them, so name the one
 # that came from this approved run.
 report "$tag ($short) built and uploaded to App Store Connect as version ${tag#v}, **build $build_number**, runtime $runtime. Submit exactly that build for review: any other build of this version didn't come from this run."

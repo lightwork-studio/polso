@@ -43,6 +43,10 @@ reachable. Polso Preview runs on its own: the **Preflight** workflow ships every
 - When the native layer changed, or the newest build is more than 80 days old (TestFlight builds
   expire after 90), it builds the app on a GitHub macOS runner and submits it to TestFlight. Run
   the workflow by hand with **build** ticked to force a new build.
+- Once Apple has processed a new build, the workflow's `record` job records it as a GitHub
+  deployment to `polso-preflight`, with its runtime version and when Apple processed it, and later
+  runs look builds up there. If that job fails, re-run it alone; without the record, the next push
+  builds again. Builds recorded on EAS before 2026-12-18 still count.
 - Apple may refuse to add a build to the group for some minutes after processing it, so the
   workflow asks again for up to 20 minutes. If it still fails there, the log says to add the build
   to the group by hand in App Store Connect; a new build isn't needed. A build that Apple rejects
@@ -124,10 +128,11 @@ waits for the maintainer's approval on every run, with no admin bypass.
 - **A release** starts with a version tag such as `v1.0.0` on the final commit of a pull request
   merged into `main`, once CI has passed on it. The workflow checks both before any job gets a
   key, then builds that commit on a GitHub macOS runner with the tag's version, uploads it to App
-  Store Connect, and records it on EAS under its runtime version. The run's summary names the build
-  number. Submit exactly that build for review in App Store Connect: preflight's key can upload
-  builds for this app too, so any other build of that version didn't come from an approved run.
-  Version tags can't be reused: pick a version higher than the last one App Store
+  Store Connect, and records it as a GitHub deployment to `app-store`, with its runtime version.
+  If the `record` job fails, re-run it alone: fixes for the release need it. The run's summary
+  names the build number. Submit exactly that build for review in App Store Connect: preflight's
+  key can upload builds for this app too, so any other build of that version didn't come from an
+  approved run. Version tags can't be reused: pick a version higher than the last one App Store
   Connect has.
 - **A fix** without native changes can ship as an over-the-air update instead of a new review.
   Once App Review has approved a release, set `POLSO_APPROVED_STORE_TAG` to its tag in the

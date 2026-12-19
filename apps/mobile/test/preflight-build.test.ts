@@ -18,12 +18,12 @@ import { storeIpa } from "./store-ipa";
 const mobile = new URL("../", import.meta.url);
 
 // Stands in for `pnpm exec node --require <guard> <eas-cli> <command>`: records each eas command and
-// answers as EAS does, listing a build only once it was uploaded.
+// answers as EAS does when it has no build for the runtime.
 const FAKE_PNPM = `#!/usr/bin/env node
 const fs = require("node:fs");
 const [command, ...args] = process.argv.slice(7);
 const call = { command };
-const before = fs.existsSync(process.env.TEST_CALLS) ? fs.readFileSync(process.env.TEST_CALLS, "utf8") : "";
+if (process.env.GH_TOKEN !== undefined) call.ghToken = process.env.GH_TOKEN;
 if (command === "build") call.args = args;
 if (command === "build") call.env = {
   plugin: process.env.EAS_LOCAL_BUILD_PLUGIN_PATH,
@@ -32,15 +32,17 @@ if (command === "build") call.env = {
 };
 if (command === "submit") call.submit = JSON.parse(fs.readFileSync("eas.json", "utf8")).submit.preview.ios;
 fs.appendFileSync(process.env.TEST_CALLS, JSON.stringify(call) + "\\n");
-const uploaded = before.includes('"upload"');
-// EAS fails at this command from the upload on.
-if (command === process.env.TEST_EAS_FAILS && (uploaded || command === "upload")) process.exit(1);
 if (command === "env:exec") console.log(JSON.stringify({ runtimeVersion: "native-runtime" }));
 else if (command === "build") fs.copyFileSync(process.env.TEST_IPA, args[args.indexOf("--output") + 1]);
-else if (command === "build:list") {
-  const build = { status: "FINISHED", createdAt: new Date().toISOString() };
-  console.log(JSON.stringify(uploaded ? [build] : []));
-} else if (!["submit", "upload"].includes(command)) process.exit(2);
+else if (command === "build:list") console.log("[]");
+else if (command !== "submit") process.exit(2);
+`;
+
+// Stands in for gh: GitHub has no build records yet.
+const FAKE_GH = `#!/usr/bin/env node
+const fs = require("node:fs");
+fs.appendFileSync(process.env.TEST_CALLS, JSON.stringify({ command: "gh", args: process.argv.slice(2) }) + "\\n");
+console.log("[]");
 `;
 
 // Loaded into every node process, in place of the network: an App Store Connect with the group and
@@ -63,7 +65,7 @@ globalThis.fetch = async (url, init) => {
 `;
 
 it.skipIf(process.platform === "win32")(
-  "records a build once Apple has processed it, and then adds it to the TestFlight group",
+  "reports a build for the record job once Apple has processed it, then adds it to the TestFlight group",
   { timeout: 60_000 },
   () => {
     const work = mkdtempSync(join(tmpdir(), "polso-preflight-build-"));
@@ -86,6 +88,7 @@ it.skipIf(process.platform === "win32")(
       const ipa = join(work, "built.ipa");
       writeFileSync(ipa, storeIpa({ bundleId: "app.polso.preview", version, build: "5" }));
       writeFileSync(join(bin, "pnpm"), FAKE_PNPM, { mode: 0o755 });
+      writeFileSync(join(bin, "gh"), FAKE_GH, { mode: 0o755 });
       const fakeApple = join(work, "apple.mjs");
       writeFileSync(fakeApple, FAKE_APPLE);
       for (const args of [
@@ -106,8 +109,10 @@ it.skipIf(process.platform === "win32")(
       const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
 
       const calls = join(work, "calls.jsonl");
-      const preflight = (added: string, { state = "VALID", easFails = "" } = {}) => {
+      const output = join(work, "github-output");
+      const preflight = (added: string, { state = "VALID", recorded = true } = {}) => {
         rmSync(calls, { force: true });
+        writeFileSync(output, "");
         const run = spawnSync("bash", [join(cwd, "scripts", "preflight.sh")], {
           encoding: "utf8",
           env: {
@@ -116,6 +121,8 @@ it.skipIf(process.platform === "win32")(
             HOME: work,
             CI: "true",
             POLSO_BUILD_HERE: "true",
+            GH_TOKEN: "github-token",
+            ...(recorded ? { GITHUB_OUTPUT: output } : {}),
             ASC_API_KEY_P8: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
             ASC_API_KEY_ID: "ASCKEYID01",
             ASC_API_ISSUER_ID: "issuer",
@@ -124,20 +131,25 @@ it.skipIf(process.platform === "win32")(
             TEST_IPA: ipa,
             TEST_ADDED: added,
             TEST_STATE: state,
-            TEST_EAS_FAILS: easFails,
           },
         });
         const made = readFileSync(calls, "utf8")
           .trim()
           .split("\n")
           .map((line) => JSON.parse(line));
-        return { ...run, calls: made };
+        return { ...run, calls: made, output: readFileSync(output, "utf8") };
       };
 
-      const order = ["build", "submit", "upload", "build:list", "add"];
+      const order = ["gh", "build", "submit", "add"];
       const run = preflight("204");
       expect(run.status, run.stderr).toBe(0);
       expect(run.calls.map((call) => call.command).slice(-order.length)).toEqual(order);
+      // The record job records the build on GitHub, under the runtime built into it.
+      expect(run.output).toMatch(
+        /^built=native-runtime\nprocessed=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\n$/,
+      );
+      // Nothing eas-cli starts gets the GitHub token.
+      for (const call of run.calls) expect(call.ghToken, call.command).toBeUndefined();
       // The build runs the pinned plugin, after the check of the provisioning profile, and without
       // the steps that download another eas-cli and expo-doctor.
       const build = run.calls.find((call) => call.command === "build");
@@ -164,6 +176,7 @@ it.skipIf(process.platform === "win32")(
       expect(refused.stderr).toContain("Apple refused the build: HTTP 409: Not allowed");
       expect(refused.stderr).toContain("Add it to the Preflight group in App Store Connect");
       expect(refused.calls.map((call) => call.command).slice(-order.length)).toEqual(order);
+      expect(refused.output).toMatch(/^built=native-runtime\n/);
 
       // Recorded, a build no tester can install would make later commits ship as updates to it.
       const rejected = preflight("204", { state: "INVALID" });
@@ -171,14 +184,13 @@ it.skipIf(process.platform === "win32")(
       expect(rejected.stderr).toContain("processing of the build ended as INVALID");
       expect(rejected.stderr).toContain("run Preflight with build ticked");
       expect(rejected.calls.at(-1)?.command).toBe("submit");
+      expect(rejected.output).toBe("");
 
-      // Testers don't have the build either when EAS fails after Apple processed it.
-      for (const easFails of ["upload", "build:list"]) {
-        const unrecorded = preflight("204", { easFails });
-        expect(unrecorded.status, easFails).toBe(1);
-        expect(unrecorded.stderr).toContain("Add it to the Preflight group in App Store Connect");
-        expect(unrecorded.calls.at(-1)?.command).toBe(easFails);
-      }
+      // A build that couldn't be recorded would be built again on every push: none starts.
+      const unrecordable = preflight("204", { recorded: false });
+      expect(unrecordable.status).toBe(1);
+      expect(unrecordable.stderr).toContain("A new build is recorded through GITHUB_OUTPUT");
+      expect(unrecordable.calls.map((call) => call.command)).not.toContain("build");
     } finally {
       rmSync(work, { recursive: true, force: true });
     }

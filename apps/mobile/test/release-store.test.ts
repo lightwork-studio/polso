@@ -36,7 +36,7 @@ else {
   }
 }
 const flag = (name) => rest[rest.indexOf(name) + 1];
-const secrets = ["ASC_API_KEY_P8", "ASC_API_KEY_ID", "ASC_API_ISSUER_ID"]
+const secrets = ["ASC_API_KEY_P8", "ASC_API_KEY_ID", "ASC_API_ISSUER_ID", "GH_TOKEN"]
   .filter((name) => process.env[name] !== undefined);
 const runtime = fs.existsSync("runtime.txt") ? fs.readFileSync("runtime.txt", "utf8").trim() : "native-runtime";
 // eas-cli refuses a flag its command doesn't have, so this does too, from eas-cli's own list.
@@ -63,16 +63,22 @@ if (command === "env:exec") {
   if (rest[0] !== "group-1" || !rest.includes("--json")) process.exit(2);
   const live = process.env.TEST_LIVE_COMMIT || null;
   console.log(JSON.stringify([{ group: "group-1", runtimeVersion: "native-runtime", gitCommitHash: live }]));
-} else if (command === "build:list") {
-  if (flag("--fingerprint-hash") !== "native-runtime") { console.log("[]"); process.exit(0); }
-  const uploaded = fs.existsSync(process.env.TEST_CALLS + ".uploaded");
-  console.log(uploaded ? '[{"status":"FINISHED","isForIosSimulator":false}]' : process.env.TEST_BUILDS);
 } else if (command === "build") {
   fs.copyFileSync(process.env.TEST_IPA, flag("--output"));
-} else if (command === "upload") {
-  fs.writeFileSync(process.env.TEST_CALLS + ".uploaded", "");
 } else if (!["update", "submit", "install"].includes(command)) process.exit(2);
 `;
+
+// Stands in for gh: answers a lookup of the build records with the deployments in TEST_RECORDS.
+const FAKE_GH = `#!/usr/bin/env node
+const fs = require("node:fs");
+fs.appendFileSync(process.env.TEST_CALLS, JSON.stringify({ command: "gh", args: process.argv.slice(2), token: process.env.GH_TOKEN }) + "\\n");
+if (process.env.TEST_GH_FAILS) process.exit(1);
+console.log(process.env.TEST_RECORDS);
+`;
+
+/** The build records GitHub has: one deployment for each runtime. */
+const records = (...runtimes: string[]) =>
+  JSON.stringify(runtimes.map((runtime) => ({ task: "ios-build", payload: { runtime } })));
 
 // The flags each eas command takes, as the installed eas-cli declares them.
 const easCommands = require("eas-cli/oclif.manifest.json").commands as Record<
@@ -110,6 +116,7 @@ function setUp() {
   const ipa = join(work, "built.ipa");
   writeFileSync(ipa, storeIpa());
   writeFileSync(join(bin, "pnpm"), FAKE_PNPM, { mode: 0o755 });
+  writeFileSync(join(bin, "gh"), FAKE_GH, { mode: 0o755 });
 
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -123,9 +130,10 @@ function setUp() {
   git("update-ref", "refs/remotes/origin/main", "HEAD");
 
   const calls = join(work, "calls.jsonl");
+  const output = join(work, "github-output");
   const release = (mode: string, env: Record<string, string | undefined> = {}) => {
     rmSync(calls, { force: true });
-    rmSync(`${calls}.uploaded`, { force: true });
+    writeFileSync(output, "");
     const run = spawnSync("bash", [join(cwd, "scripts", "release-store.sh"), "v1.2.3", mode], {
       cwd,
       encoding: "utf8",
@@ -138,10 +146,13 @@ function setUp() {
           ASC_API_KEY_P8: "-----BEGIN PRIVATE KEY-----\nasc\n-----END PRIVATE KEY-----",
           ASC_API_KEY_ID: "ASCKEYID01",
           ASC_API_ISSUER_ID: "issuer",
+          GH_TOKEN: "github-token",
+          GITHUB_REPOSITORY: "owner/polso",
+          GITHUB_OUTPUT: output,
           POLSO_APPROVED_STORE_TAG: "v1.2.3",
           POLSO_STORE_TAG_COMMIT: git("rev-parse", "v1.2.3"),
           TEST_CALLS: calls,
-          TEST_BUILDS: "[]",
+          TEST_RECORDS: "[]",
           TEST_EAS_FLAGS: easFlags,
           TEST_IPA: ipa,
           ...env,
@@ -154,7 +165,7 @@ function setUp() {
           .split("\n")
           .map((line) => JSON.parse(line))
       : [];
-    return { ...run, calls: made };
+    return { ...run, calls: made, output: readFileSync(output, "utf8") };
   };
   return { work, cwd, git, release, easJson, ipa };
 }
@@ -167,13 +178,10 @@ it.skipIf(process.platform === "win32")(
     try {
       const build = release("build");
       expect(build.status, build.stderr).toBe(0);
-      expect(build.calls.map((call) => call.command)).toEqual([
-        "env:exec",
-        "build",
-        "submit",
-        "upload",
-        "build:list",
-      ]);
+      expect(build.calls.map((call) => call.command)).toEqual(["env:exec", "build", "submit"]);
+      // The record job records the build on GitHub, under the runtime built into it, once App
+      // Store Connect has it.
+      expect(build.output).toBe("built=native-runtime\n");
       const [, store, submit] = build.calls;
       expect(store.args).toEqual(
         expect.arrayContaining(["--profile", "production", "--local", "--freeze-credentials"]),
@@ -203,6 +211,7 @@ it.skipIf(process.platform === "win32")(
         expect(refused.status, message).toBe(1);
         expect(refused.stderr).toContain(message);
         expect(refused.calls.map((call) => call.command)).not.toContain("submit");
+        expect(refused.output, message).toBe("");
       }
       writeFileSync(ipa, storeIpa());
 
@@ -219,6 +228,8 @@ it.skipIf(process.platform === "win32")(
         [{ CI: undefined }, "App Store builds run from the App Store workflow only."],
         [{ ASC_API_KEY_P8: undefined }, "A build needs ASC_API_KEY_P8"],
         [{ POLSO_STORE_TAG_COMMIT: "0".repeat(40) }, "moved after the workflow verified it"],
+        // Its record would be lost, and no fix for it could ship.
+        [{ GITHUB_OUTPUT: undefined }, "A build is recorded through GITHUB_OUTPUT"],
       ] as const) {
         const refused = release("build", env);
         expect(refused.status).toBe(1);
@@ -246,15 +257,15 @@ it.skipIf(process.platform === "win32")(
     const { work, git, release } = setUp();
     try {
       git("commit", "-q", "--allow-empty", "-m", "Fix");
-      const finished = '[{"status":"FINISHED","isForIosSimulator":false}]';
+      const finished = records("native-runtime");
 
       // A fix that isn't on main yet doesn't ship.
-      const unmerged = release("ota", { TEST_BUILDS: finished });
+      const unmerged = release("ota", { TEST_RECORDS: finished });
       expect(unmerged.status).toBe(1);
       expect(unmerged.stderr).toContain("must be a commit of main");
       git("update-ref", "refs/remotes/origin/main", "HEAD");
 
-      const ota = release("ota", { TEST_BUILDS: finished });
+      const ota = release("ota", { TEST_RECORDS: finished });
       expect(ota.status, ota.stderr).toBe(0);
       const update = ota.calls.find((call) => call.command === "update");
       expect(update.args).toEqual(
@@ -263,19 +274,33 @@ it.skipIf(process.platform === "win32")(
       expect(update).toMatchObject({ variant: "production", version: "1.2.3", secrets: [] });
       // EAS refuses to publish a signed update on the plan Polso uses.
       expect(update.args).not.toContain("--private-key-path");
+      // The store builds are looked up with the GitHub token, which nothing eas-cli starts gets.
+      const lookup = ota.calls.find((call) => call.command === "gh");
+      expect(lookup).toEqual({
+        command: "gh",
+        args: [
+          "api",
+          "repos/owner/polso/deployments?environment=app-store&task=ios-build&per_page=100",
+        ],
+        token: "github-token",
+      });
 
       const refusals = [
         [{ POLSO_APPROVED_STORE_TAG: "v1.2.2" }, "Updates go only to the approved release"],
         [{ POLSO_APPROVED_STORE_TAG: undefined }, "Updates go only to the approved release"],
-        [{ TEST_BUILDS: "[]" }, "No App Store build has runtime native-runtime"],
-        [{ TEST_BUILDS: '[{"status":"IN_PROGRESS"}]' }, "No App Store build has runtime"],
+        [{ TEST_RECORDS: "[]" }, "No App Store build has runtime native-runtime"],
+        [{ TEST_RECORDS: records("other-runtime") }, "No App Store build has runtime"],
       ] as const;
       for (const [env, message] of refusals) {
-        const refused = release("ota", { TEST_BUILDS: finished, ...env });
+        const refused = release("ota", { TEST_RECORDS: finished, ...env });
         expect(refused.status, message).toBe(1);
         expect(refused.stderr).toContain(message);
         expect(refused.calls.map((call) => call.command)).not.toContain("update");
       }
+      // When the records can't be read, nothing ships: the run stops at the lookup.
+      const unread = release("ota", { TEST_RECORDS: finished, TEST_GH_FAILS: "1" });
+      expect(unread.status).toBe(1);
+      expect(unread.calls.at(-1)?.command).toBe("gh");
 
       // The approved release's runtime comes from the tag's own commit, installed beside the fix
       // in a worktree that is gone afterwards.
@@ -299,7 +324,7 @@ it.skipIf(process.platform === "win32")(
   () => {
     const { work, cwd, git, release } = setUp();
     try {
-      const finished = '[{"status":"FINISHED","isForIosSimulator":false}]';
+      const finished = records("native-runtime");
       const tagCommit = git("rev-parse", "v1.2.3");
       git("commit", "-q", "--allow-empty", "-m", "Fix");
       const fix = git("rev-parse", "HEAD");
@@ -307,7 +332,7 @@ it.skipIf(process.platform === "win32")(
       // Over the release itself or an earlier fix (also one republished as a rollback, which
       // keeps its commit), a fix publishes.
       for (const earlier of [tagCommit, fix]) {
-        const ota = release("ota", { TEST_BUILDS: finished, TEST_LIVE_COMMIT: earlier });
+        const ota = release("ota", { TEST_RECORDS: finished, TEST_LIVE_COMMIT: earlier });
         expect(ota.status, ota.stderr).toBe(0);
         expect(ota.calls.map((call) => call.command)).toContain("update:view");
       }
@@ -320,7 +345,7 @@ it.skipIf(process.platform === "win32")(
         [newer, `The live update is from ${newer}`],
         ["", "names no commit"],
       ] as const) {
-        const refused = release("ota", { TEST_BUILDS: finished, TEST_LIVE_COMMIT: live });
+        const refused = release("ota", { TEST_RECORDS: finished, TEST_LIVE_COMMIT: live });
         expect(refused.status, refusal).toBe(1);
         expect(refused.stderr).toContain(refusal);
         expect(refused.calls.map((call) => call.command)).not.toContain("update");
@@ -333,7 +358,7 @@ it.skipIf(process.platform === "win32")(
       // Later by history or by version number: a higher version tagged on an older commit counts.
       for (const target of ["HEAD", tagCommit]) {
         git("tag", "v1.3.0", target);
-        const later = release("ota", { TEST_BUILDS: finished });
+        const later = release("ota", { TEST_RECORDS: finished });
         expect(later.status, target).toBe(1);
         expect(later.stderr).toContain("v1.3.0 is a later release than v1.2.3");
         expect(later.calls).toEqual([]);
@@ -344,7 +369,7 @@ it.skipIf(process.platform === "win32")(
       git("add", "runtime.txt");
       git("commit", "-q", "-m", "Native change");
       git("update-ref", "refs/remotes/origin/main", "HEAD");
-      const native = release("ota", { TEST_BUILDS: finished });
+      const native = release("ota", { TEST_RECORDS: finished });
       expect(native.status).toBe(1);
       expect(native.stderr).toContain(
         "runtime is new-native-runtime, but v1.2.3's is native-runtime",
