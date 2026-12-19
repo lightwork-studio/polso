@@ -5,6 +5,8 @@ name: Screenshots
 # and needs no credentials.
 on:
   workflow_dispatch:
+  push:
+    branches: [app-store-screenshots]
 permissions:
   contents: read
 concurrency:
