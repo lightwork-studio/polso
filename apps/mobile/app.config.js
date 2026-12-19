@@ -50,14 +50,29 @@ module.exports = ({ config }) => {
   const { projectId: _linked, ...eas } = baseExtra?.eas ?? {};
   const extra = { ...baseExtra, eas: { ...eas, ...(projectId && { projectId }) } };
   if (Object.keys(extra.eas).length === 0) delete extra.eas;
+  // A screenshot build shows sample data in place of Health, a server and an agent, for the App
+  // Store screenshots (scripts/screenshots.sh). Only Polso Dev can be one, and it takes no
+  // updates, so Polso Preview and Polso never carry the switch.
+  const screenshots = process.env.POLSO_SCREENSHOTS;
+  const screenshotBuild = screenshots !== undefined && screenshots !== "";
+  if (screenshotBuild) {
+    if (screenshots !== "1") {
+      throw new Error(`POLSO_SCREENSHOTS must be 1 or unset, not ${screenshots}.`);
+    }
+    if (variant !== "development") {
+      throw new Error(`POLSO_SCREENSHOTS builds Polso Dev only, never the ${variant} app.`);
+    }
+    extra.polsoScreenshots = true;
+  }
   return {
     ...shared,
     ...app,
     scheme: app.slug,
     ios: { ...config.ios, bundleIdentifier },
-    updates: projectId
-      ? { ...updateSettings, url: `https://u.expo.dev/${projectId}` }
-      : { ...updateSettings, enabled: false },
+    updates:
+      projectId && !screenshotBuild
+        ? { ...updateSettings, url: `https://u.expo.dev/${projectId}` }
+        : { ...updateSettings, enabled: false },
     ...(projectId && { owner: EXPO_OWNER }),
     ...(Object.keys(extra).length > 0 && { extra }),
   };

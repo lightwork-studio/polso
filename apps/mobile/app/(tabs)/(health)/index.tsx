@@ -15,8 +15,8 @@ import {
   View,
 } from "react-native";
 import { overview } from "../../../src/health/areas";
-import { healthKit } from "../../../src/health/healthkit";
 import { type Preview, readPreviews } from "../../../src/health/reader";
+import { healthSource } from "../../../src/health/source";
 import { backFromWelcome, firstStep, welcomeSignal } from "../../../src/health/start";
 import { previewLabel, summarize } from "../../../src/health/summary";
 import { agentAccess } from "../../../src/mcp/runtime";
@@ -56,7 +56,7 @@ export default function Health() {
 
   const read = useCallback(async () => {
     setPhase({ name: "reading", done: 0, total: 0 });
-    const previews = await readPreviews(healthKit, HEALTH_TYPES, {
+    const previews = await readPreviews(healthSource, HEALTH_TYPES, {
       onProgress: (done, total) => setPhase({ name: "reading", done, total }),
     });
     setPhase({ name: "done", previews, readAt: new Date() });
@@ -79,7 +79,7 @@ export default function Health() {
   const check = useCallback(
     (answered = false) =>
       run(async () => {
-        const step = await firstStep(healthKit, HEALTH_TYPES, answered);
+        const step = await firstStep(healthSource, HEALTH_TYPES, answered);
         if (step === "unsupported") return setPhase({ name: "unsupported" });
         if (step === "welcome") {
           // The welcome asks for access, then signals this tab to read.

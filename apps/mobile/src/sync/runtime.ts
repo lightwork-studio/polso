@@ -4,6 +4,8 @@ import { File, Paths } from "expo-file-system";
 import * as SecureStore from "expo-secure-store";
 import { healthKit, healthKitSync, healthKitWake } from "../health/healthkit";
 import { needsReadAccess } from "../health/reader";
+import { screenshotMode } from "../screenshots/mode";
+import { sampleSyncController } from "../screenshots/sample";
 import { httpClient } from "./client";
 import { type Pairing, SyncController } from "./controller";
 import type { SyncState } from "./engine";
@@ -40,67 +42,69 @@ async function readState(file: File, pairingId: string): Promise<SyncState | und
   }
 }
 
-/** The app's one sync controller. */
-export const syncController = new SyncController({
-  async loadPairing() {
-    const text = await SecureStore.getItemAsync(PAIRING_KEY, keychain);
-    if (!text) return null;
-    let pairing: Pairing | null = null;
-    try {
-      const value: unknown = JSON.parse(text);
-      if (isPairing(value)) pairing = value;
-    } catch {
-      // Not a pairing this version wrote.
-    }
-    const marker = markerFile();
-    if (!pairing || !marker.exists || (await marker.text()) !== pairing.id) {
-      await SecureStore.deleteItemAsync(PAIRING_KEY, keychain);
-      return null;
-    }
-    return pairing;
-  },
-  async savePairing(pairing) {
-    const marker = markerFile();
-    if (!marker.exists) marker.create();
-    await marker.write(pairing.id);
-    await SecureStore.setItemAsync(PAIRING_KEY, JSON.stringify(pairing), keychain);
-  },
-  async deletePairing() {
-    await SecureStore.deleteItemAsync(PAIRING_KEY, keychain);
-    const marker = markerFile();
-    if (marker.exists) marker.delete();
-  },
+/** The app's one sync controller. A screenshot build's never sends anything. */
+export const syncController = screenshotMode
+  ? sampleSyncController()
+  : new SyncController({
+      async loadPairing() {
+        const text = await SecureStore.getItemAsync(PAIRING_KEY, keychain);
+        if (!text) return null;
+        let pairing: Pairing | null = null;
+        try {
+          const value: unknown = JSON.parse(text);
+          if (isPairing(value)) pairing = value;
+        } catch {
+          // Not a pairing this version wrote.
+        }
+        const marker = markerFile();
+        if (!pairing || !marker.exists || (await marker.text()) !== pairing.id) {
+          await SecureStore.deleteItemAsync(PAIRING_KEY, keychain);
+          return null;
+        }
+        return pairing;
+      },
+      async savePairing(pairing) {
+        const marker = markerFile();
+        if (!marker.exists) marker.create();
+        await marker.write(pairing.id);
+        await SecureStore.setItemAsync(PAIRING_KEY, JSON.stringify(pairing), keychain);
+      },
+      async deletePairing() {
+        await SecureStore.deleteItemAsync(PAIRING_KEY, keychain);
+        const marker = markerFile();
+        if (marker.exists) marker.delete();
+      },
 
-  // The newer copy wins: a save that was cut off between writing it and moving it into place
-  // (the move deletes the old file first) leaves it next to the file, or in its place.
-  async loadState(pairingId) {
-    return (
-      (await readState(nextStateFile(), pairingId)) ??
-      (await readState(stateFile(), pairingId)) ?? { anchors: {} }
-    );
-  },
-  // Written next to the file, then moved over it, so a phone that dies mid-write keeps a whole
-  // copy rather than a broken one, which would mean sending everything again.
-  async saveState(pairingId, state) {
-    const next = nextStateFile();
-    if (!next.exists) next.create();
-    await next.write(JSON.stringify({ pairing: pairingId, state }));
-    await next.move(stateFile(), { overwrite: true });
-  },
-  async deleteState() {
-    for (const file of [stateFile(), nextStateFile()]) if (file.exists) file.delete();
-  },
+      // The newer copy wins: a save that was cut off between writing it and moving it into place
+      // (the move deletes the old file first) leaves it next to the file, or in its place.
+      async loadState(pairingId) {
+        return (
+          (await readState(nextStateFile(), pairingId)) ??
+          (await readState(stateFile(), pairingId)) ?? { anchors: {} }
+        );
+      },
+      // Written next to the file, then moved over it, so a phone that dies mid-write keeps a whole
+      // copy rather than a broken one, which would mean sending everything again.
+      async saveState(pairingId, state) {
+        const next = nextStateFile();
+        if (!next.exists) next.create();
+        await next.write(JSON.stringify({ pairing: pairingId, state }));
+        await next.move(stateFile(), { overwrite: true });
+      },
+      async deleteState() {
+        for (const file of [stateFile(), nextStateFile()]) if (file.exists) file.delete();
+      },
 
-  client: (server, token) => httpClient(server, token),
-  canRead: async () => !(await needsReadAccess(healthKit, HEALTH_TYPES)),
-  wake: healthKitWake,
-  isPaused: async () => pausedFile().exists,
-  async setPaused(paused) {
-    const file = pausedFile();
-    if (paused && !file.exists) file.create();
-    if (!paused && file.exists) file.delete();
-  },
-  source: healthKitSync,
-  randomId: randomUUID,
-  deviceName: "iPhone",
-});
+      client: (server, token) => httpClient(server, token),
+      canRead: async () => !(await needsReadAccess(healthKit, HEALTH_TYPES)),
+      wake: healthKitWake,
+      isPaused: async () => pausedFile().exists,
+      async setPaused(paused) {
+        const file = pausedFile();
+        if (paused && !file.exists) file.create();
+        if (!paused && file.exists) file.delete();
+      },
+      source: healthKitSync,
+      randomId: randomUUID,
+      deviceName: "iPhone",
+    });

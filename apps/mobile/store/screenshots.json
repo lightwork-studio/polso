@@ -1,0 +1,40 @@
+{
+  "$comment": "App Store screenshots, in order: the screen each shows, and its caption. scripts/screenshots.sh captures them. A title's final full stop is set in the brand red.",
+  "screenshots": [
+    {
+      "file": "01-health-data.png",
+      "scene": "health",
+      "kicker": "Apple Health · MCP",
+      "title": "Your Health data,\nfor your AI agents.",
+      "text": "Polso reads the Health data you allow and hands it to your agents over MCP."
+    },
+    {
+      "file": "02-on-your-iphone.png",
+      "scene": "agents",
+      "kicker": "On your iPhone",
+      "title": "Serve right from\nyour iPhone.",
+      "text": "Switch on agent access, and agents on your network read while Polso is open."
+    },
+    {
+      "file": "03-set-up-an-agent.png",
+      "scene": "setup",
+      "kicker": "Setup",
+      "title": "One command\nto connect.",
+      "text": "Copy a ready line for Claude Code, or a JSON config for any MCP client."
+    },
+    {
+      "file": "04-your-server.png",
+      "scene": "server",
+      "kicker": "Self-hosted",
+      "title": "Your own server,\naround the clock.",
+      "text": "Pair a Polso server you run. Agents read there even while your iPhone sleeps."
+    },
+    {
+      "file": "05-read-only.png",
+      "scene": "welcome",
+      "kicker": "Read only",
+      "title": "Never writes\nto Health.",
+      "text": "Nothing leaves your iPhone until you switch on agent access or pair a server."
+    }
+  ]
+}
