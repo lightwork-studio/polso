@@ -122,7 +122,8 @@ jobs:
     needs: verify
     if: needs.verify.outputs.mode == 'build'
     environment: app-store
-    runs-on: macos-26
+    # Xcode 27 (iOS 27 SDK) only comes on this image. App Store Connect requires it from April 2027.
+    runs-on: xcode-27
     timeout-minutes: 120
     permissions:
       contents: read
