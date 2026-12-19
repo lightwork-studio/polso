@@ -62,9 +62,11 @@ xcrun simctl status_bar "$udid" override --time 9:41 --dataNetwork wifi --wifiMo
   --batteryState discharging --batteryLevel 100
 xcrun simctl install "$udid" "$app"
 
-# Polso's times ("Today, 09:12") read best near the status bar's 9:41, so the app runs in a time
-# zone where it's nine o'clock now. Etc/GMT-N is N hours ahead of UTC.
-offset=$(((9 - 10#$(date -u +%H) + 24) % 24))
+# Polso's times ("Today, 09:12") read best just before the status bar's 9:41, so the app runs in a
+# time zone where it's between 8:42 and 9:41 now. Etc/GMT-N is N hours ahead of UTC.
+hour=9
+if [ "$((10#$(date -u +%M)))" -gt 41 ]; then hour=8; fi
+offset=$(((hour - 10#$(date -u +%H) + 24) % 24))
 if [ "$offset" -gt 14 ]; then offset=$((offset - 24)); fi
 if [ "$offset" -ge 0 ]; then zone="Etc/GMT-$offset"; else zone="Etc/GMT+$((-offset))"; fi
 
