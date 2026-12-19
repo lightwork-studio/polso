@@ -59,7 +59,7 @@ func titleText(_ title: String, maxWidth: CGFloat) -> NSAttributedString {
   while true {
     let font = NSFont.systemFont(ofSize: size, weight: .bold)
     let attributes: [NSAttributedString.Key: Any] = [
-      .font: font, .foregroundColor: ink, .kern: -size * 0.035,
+      .font: font, .foregroundColor: ink, .kern: -size * 0.022,
       .paragraphStyle: paragraph(lineHeight: size * 1.0),
     ]
     let widest = title.split(separator: "\n").map {
@@ -140,17 +140,21 @@ func render(_ shot: Shot) throws {
     options: [.usesLineFragmentOrigin])
   let textBottom = titleBottom + 44 + ceil(textRect.height)
 
-  // The phone: a dark bezel around the screen, running off the bottom edge.
-  let phoneWidth: CGFloat = 1040
-  let border: CGFloat = 26
+  // The phone: a dark bezel around the whole screen, as large as fits under the caption.
+  let phoneTop = max(textBottom + 80, 760)
+  let room = CGFloat(height) - phoneTop - 90
+  let aspect = screen.size.height / screen.size.width
+  let phoneWidth = min(1040, room / (0.95 * aspect + 0.05))
+  let border = phoneWidth * 0.025
   let screenWidth = phoneWidth - border * 2
-  let scale = screenWidth / screen.size.width
-  let screenHeight = screen.size.height * scale
-  let phoneTop = max(textBottom + 100, 860)
+  let screenHeight = screenWidth * aspect
   let phone = NSRect(
     x: (CGFloat(width) - phoneWidth) / 2, y: phoneTop, width: phoneWidth,
     height: screenHeight + border * 2)
-  let phonePath = NSBezierPath(roundedRect: phone, xRadius: 150, yRadius: 150)
+  // The screen's own corners, as simctl's mask draws them, with the bezel's around them.
+  let innerRadius = screenWidth * 0.125
+  let outerRadius = innerRadius + border
+  let phonePath = NSBezierPath(roundedRect: phone, xRadius: outerRadius, yRadius: outerRadius)
 
   NSGraphicsContext.saveGraphicsState()
   let shadow = NSShadow()
@@ -164,7 +168,7 @@ func render(_ shot: Shot) throws {
 
   let screenRect = phone.insetBy(dx: border, dy: border)
   NSGraphicsContext.saveGraphicsState()
-  NSBezierPath(roundedRect: screenRect, xRadius: 126, yRadius: 126).addClip()
+  NSBezierPath(roundedRect: screenRect, xRadius: innerRadius, yRadius: innerRadius).addClip()
   screen.draw(
     in: screenRect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
     hints: [.interpolation: NSImageInterpolation.high])
