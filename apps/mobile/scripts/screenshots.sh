@@ -62,13 +62,16 @@ xcrun simctl status_bar "$udid" override --time 9:41 --dataNetwork wifi --wifiMo
   --batteryState discharging --batteryLevel 100
 xcrun simctl install "$udid" "$app"
 
-# Polso's times ("Today, 09:12") read best just before the status bar's 9:41, so the app runs in a
-# time zone where it's between 8:42 and 9:41 now. Etc/GMT-N is N hours ahead of UTC.
-hour=9
-if [ "$((10#$(date -u +%M)))" -gt 41 ]; then hour=8; fi
-offset=$(((hour - 10#$(date -u +%H) + 24) % 24))
-if [ "$offset" -gt 14 ]; then offset=$((offset - 24)); fi
-if [ "$offset" -ge 0 ]; then zone="Etc/GMT-$offset"; else zone="Etc/GMT+$((-offset))"; fi
+# Polso's times ("Today, 09:12") read best just before the status bar's 9:41, so each launch runs
+# the app in a time zone where it's between 8:42 and 9:41 then. Etc/GMT-N is N hours ahead of UTC.
+# Worked out again for each screen, since the captures take minutes.
+zone_before_941() {
+  local hour=9 offset
+  if [ "$((10#$(date -u +%M)))" -gt 40 ]; then hour=8; fi
+  offset=$(((hour - 10#$(date -u +%H) + 24) % 24))
+  if [ "$offset" -gt 14 ]; then offset=$((offset - 24)); fi
+  if [ "$offset" -ge 0 ]; then echo "Etc/GMT-$offset"; else echo "Etc/GMT+$((-offset))"; fi
+}
 
 scenes="$(node -e '
   const { screenshots } = JSON.parse(require("fs").readFileSync("store/screenshots.json", "utf8"));
@@ -76,7 +79,7 @@ scenes="$(node -e '
 ')"
 for scene in $scenes; do
   xcrun simctl terminate "$udid" "$bundle_id" >/dev/null 2>&1 || true
-  SIMCTL_CHILD_TZ="$zone" xcrun simctl launch "$udid" "$bundle_id" -polsoScene "$scene" >/dev/null
+  SIMCTL_CHILD_TZ="$(zone_before_941)" xcrun simctl launch "$udid" "$bundle_id" -polsoScene "$scene" >/dev/null
   # Launch, open the screen, and let its animations settle.
   sleep 8
   xcrun simctl io "$udid" screenshot --type=png "$out/raw/$scene.png" >/dev/null

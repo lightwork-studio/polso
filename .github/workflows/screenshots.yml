@@ -13,7 +13,8 @@ concurrency:
 
 jobs:
   capture:
-    runs-on: macos-26
+    # The release builds' image, so the screens look as they do in Polso: Xcode 27 and iOS 27.
+    runs-on: xcode-27
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

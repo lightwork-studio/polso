@@ -151,8 +151,12 @@ describe("the sample data", () => {
   it("shows a paired server that synced minutes ago, and never sends anything", async () => {
     const now = new Date("2026-12-19T09:41:00Z");
     const controller = sampleSyncController(() => now);
+    const fetch = vi.spyOn(globalThis, "fetch");
     await controller.load();
     await controller.syncNow();
+    await controller.resendEverything().catch(() => undefined);
+    expect(fetch).not.toHaveBeenCalled();
+    fetch.mockRestore();
     const view = controller.getView();
     expect(view).toMatchObject({ server: SAMPLE_SERVER, status: { name: "idle" } });
     expect(view.lastSyncAt).toBe("2026-12-19T09:38:00.000Z");

@@ -173,8 +173,8 @@ On a Mac, `scripts/screenshots.sh` does the same and writes `dist-screenshots/`.
 A screenshot build shows made-up readings, a paired `homeserver.example.com` and agent access
 switched on, in place of HealthKit, the Keychain and the network: it reads no Health data, sends
 nothing and never listens. `POLSO_SCREENSHOTS=1` makes one, and only for Polso Dev:
-`app.config.js` refuses it for Polso Preview and Polso, the app checks its bundle ID again, and a
-screenshot build takes no updates. The workflow needs no credentials.
+`app.config.js` refuses it for Polso Preview and Polso, whose updates come only from their own EAS
+projects, and a screenshot build takes no updates. The workflow needs no credentials.
 
 ## Health access
 

@@ -9,8 +9,9 @@ interface Config {
 
 /**
  * Whether this build shows sample data for the App Store screenshots. app.config.js refuses to
- * mark any other variant, and the app checks the identity again, so Polso Preview and Polso never
- * show sample data, whatever their config carries.
+ * mark any other variant. The bundle ID here comes from the same config, so it only catches a
+ * config that sets the key by mistake; what keeps Polso Preview and Polso out is app.config.js,
+ * and that their updates come from their own EAS projects.
  */
 export function isScreenshotBuild(config: Config | null | undefined): boolean {
   return config?.extra?.[SCREENSHOT_KEY] === true && config.ios?.bundleIdentifier === DEV_BUNDLE_ID;

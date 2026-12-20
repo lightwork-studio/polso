@@ -13,7 +13,7 @@ import { type Pairing, SyncController } from "../sync/controller";
 
 /** A server name under example.com, which can't belong to anyone. */
 export const SAMPLE_SERVER = "https://homeserver.example.com";
-/** A documentation address, so no reader mistakes it for theirs. */
+/** A typical home Wi-Fi address, as a phone on such a network would show. */
 export const SAMPLE_ADDRESS = "192.168.1.24";
 /** Plainly not a real token: the screens show its start and end, "SAMPLE…DEMO". */
 export const SAMPLE_TOKEN = "SAMPLE-token-for-screenshots-only-not-real-DEMO";
