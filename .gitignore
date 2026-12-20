@@ -4,6 +4,7 @@ coverage/
 .expo/
 /apps/mobile/ios/
 /apps/mobile/dist-ios/
+/apps/mobile/dist-screenshots/
 /apps/mobile/android/
 *.db
 *.db-*

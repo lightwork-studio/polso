@@ -1,0 +1,36 @@
+name: Screenshots
+# Captures the App Store screenshots (apps/mobile/scripts/screenshots.sh): Polso Dev with sample
+# data on an iPhone simulator, each screen under its caption from apps/mobile/store/screenshots.json.
+# Run it by hand; the PNGs come out as the run's app-store-screenshots artifact. It builds no release
+# and needs no credentials.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: screenshots-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  capture:
+    # The release builds' image, so the screens look as they do in Polso: Xcode 27 and iOS 27.
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build the screenshot app and capture the screens
+        working-directory: apps/mobile
+        run: ./scripts/screenshots.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: app-store-screenshots
+          path: apps/mobile/dist-screenshots/
+          if-no-files-found: error

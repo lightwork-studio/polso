@@ -162,6 +162,20 @@ until the app is linked to an EAS project of its own and its App Store Connect r
 releasing, set the switch to `false`. To roll back a fix, revert its commit on `main` and publish the
 result as the next fix.
 
+## App Store screenshots
+
+Run the **Screenshots** workflow by hand on a branch. It builds Polso Dev as a screenshot build,
+opens each screen on an iPhone simulator with a 6.9-inch display, sets it under its caption and
+uploads the PNGs (1320 x 2868, in order) as the run's `app-store-screenshots` artifact, with the
+bare captures in `raw/`. The captions and the order live in [`store/screenshots.json`](store/screenshots.json).
+On a Mac, `scripts/screenshots.sh` does the same and writes `dist-screenshots/`.
+
+A screenshot build shows made-up readings, a paired `homeserver.example.com` and agent access
+switched on, in place of HealthKit, the Keychain and the network: it reads no Health data, sends
+nothing and never listens. `POLSO_SCREENSHOTS=1` makes one, and only for Polso Dev:
+`app.config.js` refuses it for Polso Preview and Polso, whose updates come only from their own EAS
+projects, and a screenshot build takes no updates. The workflow needs no credentials.
+
 ## Health access
 
 Polso asks to read every type in [`packages/mcp/src/health/catalog.ts`](../../packages/mcp/src/health/catalog.ts) that the phone's

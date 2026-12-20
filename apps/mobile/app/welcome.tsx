@@ -3,8 +3,8 @@ import { router } from "expo-router";
 import { useRef, useState } from "react";
 import { Image, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { healthKit } from "../src/health/healthkit";
 import { requestReadAccess } from "../src/health/reader";
+import { healthSource } from "../src/health/source";
 import { welcomeSignal } from "../src/health/start";
 import { Button, useColors } from "../src/ui/theme";
 
@@ -35,7 +35,7 @@ export default function Welcome() {
     busy.current = true;
     setProblem(undefined);
     try {
-      await requestReadAccess(healthKit, HEALTH_TYPES);
+      await requestReadAccess(healthSource, HEALTH_TYPES);
       // The Health tab reads what was allowed once it's back in front.
       welcomeSignal.answer();
       if (router.canGoBack()) router.back();

@@ -3,6 +3,7 @@ import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
 import { AppState } from "react-native";
 import { agentAccess } from "../src/mcp/runtime";
+import { useScreenshotScene } from "../src/screenshots/scene";
 import { syncController } from "../src/sync/runtime";
 import { useColors } from "../src/ui/theme";
 
@@ -11,6 +12,7 @@ export const unstable_settings = { initialRouteName: "(tabs)" };
 
 export default function RootLayout() {
   const colors = useColors();
+  useScreenshotScene();
 
   useEffect(() => {
     // A paired phone sends what changed when Polso starts and whenever it comes to the front.

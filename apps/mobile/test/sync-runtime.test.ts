@@ -49,6 +49,8 @@ vi.mock("expo-secure-store", () => ({
   },
 }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "uuid" }));
+// Not a screenshot build: the real storage.
+vi.mock("expo-constants", () => ({ default: { expoConfig: {} } }));
 
 const { syncController } = await import("../src/sync/runtime");
 // The dependencies the controller was built with, to call them directly.

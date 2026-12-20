@@ -1,8 +1,14 @@
 import { addNetworkStateListener, getIpAddressAsync } from "expo-network";
 import { useEffect, useState } from "react";
+import { screenshotMode } from "../screenshots/mode";
+import { SAMPLE_ADDRESS } from "../screenshots/sample";
 
 /** The phone's Wi-Fi address while `active`, following network changes. */
-export function useAddress(active: boolean): string | undefined {
+export const useAddress = screenshotMode
+  ? (active: boolean) => (active ? SAMPLE_ADDRESS : undefined)
+  : useWifiAddress;
+
+function useWifiAddress(active: boolean): string | undefined {
   const [address, setAddress] = useState<string>();
   useEffect(() => {
     if (!active) return;
