@@ -32,13 +32,6 @@ else
 fi
 
 # A fresh simulator with a 6.9-inch display, on the newest iOS installed.
-runtime="$(xcrun simctl list runtimes --json | node -e '
-  const runtimes = JSON.parse(require("fs").readFileSync(0, "utf8")).runtimes
-    .filter((r) => r.platform === "iOS" && r.isAvailable)
-    .sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true }));
-  if (!runtimes.length) process.exit(1);
-  console.log(runtimes.at(-1).identifier);
-')"
 device_type=""
 for name in "iPhone 17 Pro Max" "iPhone 16 Pro Max"; do
   if xcrun simctl list devicetypes | grep -q "^$name ("; then
@@ -48,6 +41,19 @@ for name in "iPhone 17 Pro Max" "iPhone 16 Pro Max"; do
 done
 if [ -z "$device_type" ]; then
   echo "No iPhone with a 6.9-inch display among the simulator device types." >&2
+  exit 1
+fi
+# The newest iOS runtime that runs that iPhone. Some images also carry runtimes made for one other
+# device, which share the version but refuse this one.
+if ! runtime="$(xcrun simctl list runtimes --json | DEVICE="$device_type" node -e '
+  const runtimes = JSON.parse(require("fs").readFileSync(0, "utf8")).runtimes
+    .filter((r) => r.platform === "iOS" && r.isAvailable &&
+      (r.supportedDeviceTypes ?? []).some((d) => d.name === process.env.DEVICE))
+    .sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true }));
+  if (!runtimes.length) process.exit(1);
+  console.log(runtimes.at(-1).identifier);
+')"; then
+  echo "No available iOS runtime runs the $device_type simulator." >&2
   exit 1
 fi
 echo "Simulator: $device_type on $runtime"
