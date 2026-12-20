@@ -31,23 +31,30 @@ else
   app="$POLSO_SCREENSHOTS_APP"
 fi
 
-# A fresh simulator with a 6.9-inch display, on the newest iOS installed.
-runtime="$(xcrun simctl list runtimes --json | node -e '
-  const runtimes = JSON.parse(require("fs").readFileSync(0, "utf8")).runtimes
-    .filter((r) => r.platform === "iOS" && r.isAvailable)
-    .sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true }));
-  if (!runtimes.length) process.exit(1);
-  console.log(runtimes.at(-1).identifier);
-')"
+# A fresh simulator with a 6.9-inch display, on the newest iOS that runs it. Some images also carry
+# runtimes made for one other device, which share the version but refuse this one; on a tie, the
+# general runtime wins.
+newest_runtime_for() {
+  xcrun simctl list runtimes --json | DEVICE="$1" node -e '
+    const runtimes = JSON.parse(require("fs").readFileSync(0, "utf8")).runtimes
+      .filter((r) => r.platform === "iOS" && r.isAvailable &&
+        (r.supportedDeviceTypes ?? []).some((d) => d.name === process.env.DEVICE))
+      .sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true }) ||
+        b.identifier.length - a.identifier.length);
+    if (!runtimes.length) process.exit(1);
+    console.log(runtimes.at(-1).identifier);
+  '
+}
 device_type=""
+runtime=""
 for name in "iPhone 17 Pro Max" "iPhone 16 Pro Max"; do
-  if xcrun simctl list devicetypes | grep -q "^$name ("; then
+  if xcrun simctl list devicetypes | grep -q "^$name (" && runtime="$(newest_runtime_for "$name")"; then
     device_type="$name"
     break
   fi
 done
 if [ -z "$device_type" ]; then
-  echo "No iPhone with a 6.9-inch display among the simulator device types." >&2
+  echo "No iOS runtime here runs a simulator with a 6.9-inch display." >&2
   exit 1
 fi
 echo "Simulator: $device_type on $runtime"

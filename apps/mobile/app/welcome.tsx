@@ -19,7 +19,7 @@ const FEATURES = [
   },
   {
     title: "Read only",
-    text: "Polso never writes to Health. Nothing leaves this iPhone until you turn one of these on.",
+    text: "Polso never writes to Health. Your Health data stays on this iPhone until you turn one of these on.",
   },
 ];
 
