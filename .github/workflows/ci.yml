@@ -48,6 +48,8 @@ jobs:
           pnpm exec expo prebuild --platform ios --no-install
           cd ios
           pod install
+          # Release builds run pod install with the Expo token: no pod may pick its own version.
+          node ../scripts/pod-pins.mts Podfile.lock
           xcodebuild -workspace PolsoDev.xcworkspace -scheme PolsoDev -configuration Debug \
             -destination 'generic/platform=iOS Simulator' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
 

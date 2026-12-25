@@ -89,6 +89,16 @@ Enterprise plans, and Polso uses the Free plan.
   year), commit the SHA-256 of the file Apple issued (`shasum -a 256 <file>`) there, not one read
   from EAS or from the log of a refused build. The same script starts the build plugin the lockfile pins, where
   `eas build --local` would download one.
+- **Pods:** the native build runs `pod install`. Left alone, it takes a pod that a native module
+  names without a version from CocoaPods' public repository, at its newest release and from a git
+  tag that can be moved. When React Native's or Hermes' prebuilt download looks unavailable, it
+  builds them from source with more of those. `plugins/pinned-pods.js` pins such pods to the commit
+  of a release, and makes `pod install` stop instead of building React Native or Hermes from
+  source. CI's iOS job runs `scripts/pod-pins.mts` on the `Podfile.lock` it generates. The check
+  fails on a pod from that repository, a pod from git without a commit, a download from a URL and
+  a pin nothing needs. When a dependency update brings such a pod or needs a newer release, check
+  the release, then pin its commit (`git ls-remote <repository> <tag>`). Each change to the pins
+  changes the runtime version, like any native change.
 
 **If the token leaks:**
 
