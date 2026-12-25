@@ -57,7 +57,13 @@ export interface SyncSource {
   firstDay(type: HealthType): Promise<string | undefined>;
   /** Profile values such as blood type; null for one that isn't set. */
   characteristics(): Promise<Record<string, string | null>>;
+  /** The phone's time zone, as an IANA name. */
   timeZone(): string;
+  /**
+   * Whether local days are in `zone`'s days at `date`: the zone's name and the clock can disagree
+   * for a while after the phone's zone changes. Yes when that can't be told.
+   */
+  inZone(zone: string, date: Date): boolean;
   /** The local day of a time, as YYYY-MM-DD. */
   dayOf(date: Date): string;
 }
@@ -75,7 +81,10 @@ export interface SyncState {
   readonly statsOwed?: Readonly<Record<string, string>>;
   /**
    * The time zone whose days the server's daily statistics are in. When the phone's zone changes,
-   * every quantity type owes its whole history again, in the new zone's days.
+   * every quantity type owes its whole history again, in the new zone's days. Empty after a run
+   * whose days were in no known zone, because the zone's name and the clock disagreed; the next
+   * run where they agree resends everything. (A build from before reads the empty zone as a zone
+   * change, and resends once.)
    */
   readonly statsZone?: string;
   readonly lastSyncAt?: string;
@@ -198,8 +207,23 @@ export class SyncEngine {
       state = next;
       await this.store.save(state);
     };
+    // Whether this pass has saved an empty kept zone. Only a save that went through counts: a
+    // failed one leaves the empty zone in memory but not on disk, so it's tried again.
+    let marked = false;
+    /** Empties the kept zone when the zone's name and the clock disagree; says whether they do. */
+    const markDisagreement = async () => {
+      if (this.source.inZone(this.source.timeZone(), this.now())) return false;
+      if (!marked) {
+        await save({ ...state, statsZone: "" });
+        marked = true;
+      }
+      return true;
+    };
     const send = async (changes: Upload) => {
       if (signal?.aborted) throw new SyncError("stopped", "Stopped.");
+      // The clock can move during a run too. Its days went into these statistics, so if it now
+      // disagrees with the zone's name, the kept zone is emptied before they leave the phone.
+      if (changes.dailyStats) await markDisagreement();
       const generation = await this.client.upload(
         { timeZone: this.source.timeZone(), ...changes },
         signal,
@@ -209,7 +233,7 @@ export class SyncEngine {
 
     await send({ characteristics: await this.source.characteristics() });
     const types = await this.source.types();
-    await this.checkZone(types, () => state, save);
+    await this.checkZone(types, () => state, save, markDisagreement);
     const failed: { label: string; message: string }[] = [];
     for (const type of types) {
       try {
@@ -233,12 +257,19 @@ export class SyncEngine {
    * daily statistics for its whole history, so they're sent again in the new zone's days
    * (docs/sync-protocol.md). The mark is saved with the new zone in one go; if HealthKit can't
    * say where a type's history starts, the zone stays as it was and the next run tries again.
+   *
+   * While the zone's name and the clock disagree, the run sends in the clock's days, which may be
+   * neither the kept zone's nor the named one's. The kept zone becomes empty then (checked again
+   * before each upload of statistics), so the next run where they agree counts as a zone change
+   * and resends everything in that zone's days.
    */
   private async checkZone(
     types: readonly HealthType[],
     state: () => SyncState,
     save: (next: SyncState) => Promise<void>,
+    markDisagreement: () => Promise<boolean>,
   ): Promise<void> {
+    if (await markDisagreement()) return;
     const zone = this.source.timeZone();
     const { statsZone, anchors } = state();
     if (statsZone === zone) return;
