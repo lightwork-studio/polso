@@ -150,6 +150,7 @@ describe("what the phone sends, the server accepts", () => {
         firstDay: async () => undefined,
         characteristics: async () => ({ HKCharacteristicTypeIdentifierBloodType: "A+" }),
         timeZone: () => "Europe/Berlin",
+        inZone: () => true,
         dayOf: (d) => d.toISOString().slice(0, 10),
       },
       client,

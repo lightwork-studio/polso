@@ -85,7 +85,10 @@ class FakeHealth implements SyncSource {
     return { HKCharacteristicTypeIdentifierBloodType: "A+" };
   }
   zone = "Europe/Berlin";
+  /** The zone whose days the clock gives, when it isn't the named zone's. */
+  clockZone?: string;
   timeZone = () => this.zone;
+  inZone = (zone: string) => zone === (this.clockZone ?? this.zone);
   dayOf = (date: Date) => date.toISOString().slice(0, 10);
 }
 
@@ -561,6 +564,120 @@ describe("time zone changes", () => {
     await engine().run();
     expect(store.state.statsZone).toBe("Europe/Berlin");
     expect(health.statsCalls).toEqual([]);
+  });
+});
+
+describe("zone name and clock disagreeing", () => {
+  /** A first run in Berlin, with steps on two days and statistics sent in Berlin's days. */
+  const settled = async () => {
+    health.add(STEPS, [sample(1, STEPS, "2026-11-10"), sample(2, STEPS, "2026-11-20")]);
+    await engine().run();
+    expect(store.state.statsZone).toBe("Europe/Berlin");
+    health.statsCalls = [];
+    server.uploads = [];
+  };
+
+  it("resends once the clock catches up with a zone's new name", async () => {
+    await settled();
+    health.zone = "Asia/Tokyo";
+    health.clockZone = "Europe/Berlin";
+    health.add(STEPS, [sample(3, STEPS, "2026-11-26")]);
+    await engine().run();
+    // The run still syncs, in the clock's days, and names no zone those days are in.
+    expect(server.ids.has(sample(3, STEPS, "2026-11-26").id)).toBe(true);
+    expect(health.statsCalls).toEqual([[STEPS.id, "sum", "2026-11-26", "2026-11-26"]]);
+    expect(store.state.statsZone).toBe("");
+    health.statsCalls = [];
+    health.clockZone = undefined;
+    await engine().run();
+    expect(health.statsCalls).toEqual([[STEPS.id, "sum", "2026-11-08", "2026-11-29"]]);
+    expect(store.state.statsZone).toBe("Asia/Tokyo");
+    expect(store.state.statsOwed).toEqual({});
+  });
+
+  it("resends when the clock moved before the name and then the name follows", async () => {
+    await settled();
+    health.clockZone = "Asia/Tokyo";
+    health.add(STEPS, [sample(3, STEPS, "2026-11-26")]);
+    await engine().run();
+    expect(store.state.statsZone).toBe("");
+    health.statsCalls = [];
+    health.zone = "Asia/Tokyo";
+    health.clockZone = undefined;
+    await engine().run();
+    expect(health.statsCalls).toEqual([[STEPS.id, "sum", "2026-11-08", "2026-11-29"]]);
+    expect(store.state.statsZone).toBe("Asia/Tokyo");
+  });
+
+  it("resends in the kept zone's days when they agree on it again", async () => {
+    // The clock moved and came back before the name ever did: the days sent in between are in
+    // the clock's zone, so even the kept zone owes its history again.
+    await settled();
+    health.clockZone = "Asia/Tokyo";
+    await engine().run();
+    expect(store.state.statsZone).toBe("");
+    health.clockZone = undefined;
+    await engine().run();
+    expect(health.statsCalls).toEqual([[STEPS.id, "sum", "2026-11-08", "2026-11-29"]]);
+    expect(store.state.statsZone).toBe("Europe/Berlin");
+  });
+
+  it("resends after a clock in neither the kept zone nor the named one", async () => {
+    await settled();
+    health.zone = "Asia/Tokyo";
+    health.clockZone = "America/New_York";
+    await engine().run();
+    expect(store.state.statsZone).toBe("");
+    health.zone = "America/New_York";
+    health.clockZone = undefined;
+    await engine().run();
+    expect(health.statsCalls).toEqual([[STEPS.id, "sum", "2026-11-08", "2026-11-29"]]);
+    expect(store.state.statsZone).toBe("America/New_York");
+  });
+
+  it("resends after a trip to a zone where they never agree", async () => {
+    await settled();
+    health.zone = "Asia/Kathmandu";
+    health.clockZone = "Asia/Kolkata";
+    await engine().run();
+    await engine().run();
+    expect(store.state.statsZone).toBe("");
+    expect(health.statsCalls).toEqual([]);
+    // Home again, in the zone the server's statistics were in before the trip.
+    health.zone = "Europe/Berlin";
+    health.clockZone = undefined;
+    await engine().run();
+    expect(health.statsCalls).toEqual([[STEPS.id, "sum", "2026-11-08", "2026-11-29"]]);
+    expect(store.state.statsZone).toBe("Europe/Berlin");
+  });
+
+  it("resends after a first sync whose clock disagreed", async () => {
+    health.add(STEPS, [sample(1, STEPS, "2026-11-10")]);
+    health.zone = "Asia/Tokyo";
+    health.clockZone = "Europe/Berlin";
+    await engine().run();
+    expect(store.state.statsZone).toBe("");
+    health.statsCalls = [];
+    health.clockZone = undefined;
+    await engine().run();
+    expect(health.statsCalls).toEqual([[STEPS.id, "sum", "2026-11-08", "2026-11-29"]]);
+    expect(store.state.statsZone).toBe("Asia/Tokyo");
+  });
+
+  it("keeps the empty zone when HealthKit can't say where a history starts", async () => {
+    await settled();
+    health.zone = "Asia/Tokyo";
+    health.clockZone = "Europe/Berlin";
+    await engine().run();
+    health.clockZone = undefined;
+    health.firstDayFails = true;
+    await engine().run();
+    expect(store.state.statsZone).toBe("");
+    expect(health.statsCalls).toEqual([]);
+    health.firstDayFails = false;
+    await engine().run();
+    expect(health.statsCalls).toEqual([[STEPS.id, "sum", "2026-11-08", "2026-11-29"]]);
+    expect(store.state.statsZone).toBe("Asia/Tokyo");
   });
 });
 

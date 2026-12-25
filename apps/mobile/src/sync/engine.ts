@@ -57,7 +57,13 @@ export interface SyncSource {
   firstDay(type: HealthType): Promise<string | undefined>;
   /** Profile values such as blood type; null for one that isn't set. */
   characteristics(): Promise<Record<string, string | null>>;
+  /** The phone's time zone, as an IANA name. */
   timeZone(): string;
+  /**
+   * Whether local days are in `zone`'s days at `date`: the zone's name and the clock can disagree
+   * for a while after the phone's zone changes. Yes when that can't be told.
+   */
+  inZone(zone: string, date: Date): boolean;
   /** The local day of a time, as YYYY-MM-DD. */
   dayOf(date: Date): string;
 }
@@ -75,7 +81,10 @@ export interface SyncState {
   readonly statsOwed?: Readonly<Record<string, string>>;
   /**
    * The time zone whose days the server's daily statistics are in. When the phone's zone changes,
-   * every quantity type owes its whole history again, in the new zone's days.
+   * every quantity type owes its whole history again, in the new zone's days. Empty after a run
+   * whose days were in no known zone, because the zone's name and the clock disagreed; the next
+   * run where they agree resends everything. (A build from before reads the empty zone as a zone
+   * change, and resends once.)
    */
   readonly statsZone?: string;
   readonly lastSyncAt?: string;
@@ -233,6 +242,10 @@ export class SyncEngine {
    * daily statistics for its whole history, so they're sent again in the new zone's days
    * (docs/sync-protocol.md). The mark is saved with the new zone in one go; if HealthKit can't
    * say where a type's history starts, the zone stays as it was and the next run tries again.
+   *
+   * While the zone's name and the clock disagree, the run sends in the clock's days, which may be
+   * neither the kept zone's nor the named one's. The kept zone becomes empty then, so the next run
+   * where they agree counts as a zone change and resends everything in that zone's days.
    */
   private async checkZone(
     types: readonly HealthType[],
@@ -241,6 +254,10 @@ export class SyncEngine {
   ): Promise<void> {
     const zone = this.source.timeZone();
     const { statsZone, anchors } = state();
+    if (!this.source.inZone(zone, this.now())) {
+      if (statsZone !== "") await save({ ...state(), statsZone: "" });
+      return;
+    }
     if (statsZone === zone) return;
     // Without a zone yet (a first sync, or state from before zones were kept) the statistics
     // still to go are in this zone already.
