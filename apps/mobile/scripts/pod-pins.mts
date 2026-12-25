@@ -1,18 +1,20 @@
-// Checks a Podfile.lock from `pod install` for pods whose version CocoaPods picked itself: every pod
-// from a spec repo (CocoaPods' public trunk) must be pinned to its exact version in
-// plugins/pinned-pods.js, every pod from git must name its commit, and none may be downloaded
-// from a plain URL. Release builds run `pod install` next to the Expo token, so an unpinned pod
-// would build whatever release is newest, a hijacked one included. CI runs this after its own
-// `pod install` of the same commit a release builds.
+// Checks a Podfile.lock from `pod install` for native code the install chose itself: no pod may come
+// from a spec repo (CocoaPods' public trunk), every pod from git must name its commit, and none may
+// be downloaded from a URL. Pods a native module needs from outside node_modules are pinned by
+// commit in plugins/pinned-pods.js. Release builds run `pod install` next to the Expo token, so an
+// unpinned pod would build whatever release is newest, a hijacked one included. CI runs this after
+// its own `pod install` of the same commit a release builds.
 // Run: `node scripts/pod-pins.mts ios/Podfile.lock`.
 import { readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
+type Pin = { version: string; git: string; commit: string };
 const { PINNED_PODS } = require("../plugins/pinned-pods.js") as {
-  PINNED_PODS: Record<string, string>;
+  PINNED_PODS: Record<string, Pin>;
 };
+const COMMIT = /^[0-9a-f]{40}$/;
 
 type Lockfile = {
   /** Version of each pod, by root name. */
@@ -92,25 +94,27 @@ export function parseLockfile(text: string): Lockfile {
 }
 
 /** What in the lockfile isn't pinned; empty when everything is. */
-export function podPinProblems(text: string, pins: Record<string, string> = PINNED_PODS): string[] {
+export function podPinProblems(text: string, pins: Record<string, Pin> = PINNED_PODS): string[] {
   const lock = parseLockfile(text);
   const problems: string[] = [];
   if (lock.versions.size === 0) {
     return ["The Podfile.lock lists no pods."];
   }
-  for (const [name, repo] of lock.specRepos) {
-    const version = lock.versions.get(name);
-    const requirements = lock.requirements.get(name) ?? [];
-    if (!version || !requirements.includes(`= ${version}`) || pins[name] !== version) {
-      problems.push(
-        `${name} ${version ?? "(no version)"} comes from the spec repo ${repo} without a pinned ` +
-          "version. Pin that version in plugins/pinned-pods.js.",
-      );
+  for (const name of lock.versions.keys()) {
+    if (!lock.specRepos.has(name) && !lock.externalSources.has(name)) {
+      problems.push(`${name} has no source in the Podfile.lock.`);
     }
+  }
+  for (const [name, repo] of lock.specRepos) {
+    problems.push(
+      `${name} ${lock.versions.get(name) ?? "(no version)"} comes from the spec repo ${repo}. ` +
+        "Pin its release by commit in plugins/pinned-pods.js.",
+    );
   }
   for (const [name, source] of lock.externalSources) {
     if (source.has(":git")) {
-      if (!/^[0-9a-f]{40}$/.test(lock.checkoutOptions.get(name)?.get(":commit") ?? "")) {
+      const commit = source.get(":commit") ?? "";
+      if (!COMMIT.test(commit) || lock.checkoutOptions.get(name)?.get(":commit") !== commit) {
         problems.push(`${name} comes from git without a commit.`);
       }
     } else if (source.has(":http") || /^[a-z]+:\/\//i.test(source.get(":podspec") ?? "")) {
@@ -119,10 +123,14 @@ export function podPinProblems(text: string, pins: Record<string, string> = PINN
       problems.push(`${name} comes from an external source this check doesn't know.`);
     }
   }
-  for (const [name, version] of Object.entries(pins)) {
-    if (!lock.specRepos.has(name)) {
+  for (const [name, pin] of Object.entries(pins)) {
+    const source = lock.externalSources.get(name);
+    if (source?.get(":git") !== pin.git || source.get(":commit") !== pin.commit) {
+      problems.push(`plugins/pinned-pods.js pins ${name}, but it comes from somewhere else.`);
+    } else if (lock.versions.get(name) !== pin.version) {
       problems.push(
-        `plugins/pinned-pods.js pins ${name} ${version}, but it doesn't come from a spec repo.`,
+        `plugins/pinned-pods.js says ${name} ${pin.version}, but its commit is ` +
+          `${lock.versions.get(name) ?? "no version"}.`,
       );
     } else if (!lock.dependents.has(name)) {
       // A pin also installs the pod, so one nothing needs any more must go.
