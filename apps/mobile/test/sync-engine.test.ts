@@ -697,6 +697,41 @@ describe("zone name and clock disagreeing", () => {
     expect(store.state.statsZone).toBe("");
   });
 
+  it("saves the empty zone again before more statistics go out when saving it failed", async () => {
+    health.typeList = [STEPS, HEART, SLEEP];
+    health.add(STEPS, [sample(1, STEPS, "2026-11-10")]);
+    health.add(HEART, [sample(2, HEART, "2026-11-10")]);
+    await engine().run();
+    expect(store.state.statsZone).toBe("Europe/Berlin");
+    health.add(STEPS, [sample(3, STEPS, "2026-11-26")]);
+    health.add(HEART, [sample(4, HEART, "2026-11-26")]);
+    health.onChanges = () => {
+      health.clockZone = "Asia/Tokyo";
+    };
+    // The first save of the empty zone fails; the others go through.
+    const save = store.save.bind(store);
+    let failedOnce = false;
+    store.save = async (state) => {
+      if (state.statsZone === "" && !failedOnce) {
+        failedOnce = true;
+        throw new Error("disk full");
+      }
+      await save(state);
+    };
+    const upload = server.client.upload;
+    const zonesAtStats: (string | undefined)[] = [];
+    server.client.upload = async (changes, signal) => {
+      if (changes.dailyStats) zonesAtStats.push(store.state.statsZone);
+      return upload(changes, signal);
+    };
+    const { failed } = await engine().run();
+    // Steps' statistics never went out; heart rate's went out with the empty zone on disk.
+    expect(failed.map((f) => f.label)).toEqual(["Steps"]);
+    expect(zonesAtStats.length).toBeGreaterThan(0);
+    expect(zonesAtStats.every((zone) => zone === "")).toBe(true);
+    expect(store.state.statsZone).toBe("");
+  });
+
   it("asks about the sync's own moment", async () => {
     await settled();
     expect(health.checkedAt.length).toBeGreaterThan(0);

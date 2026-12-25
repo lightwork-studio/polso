@@ -3,10 +3,12 @@
  *
  * Polso reads the zone's name from Intl and local days from Date. After the phone's zone changes,
  * the two don't update together: Intl asks iOS for the zone, while Hermes' Date answers from its
- * cache of offsets until a time outside it makes Hermes look for a zone change. Hermes then
- * empties the whole cache, so at any moment all of Date's days are in one zone, and checking one
- * time checks them all. Comparing the wall time to the minute catches any offset difference,
- * since zones differ by at least 15 minutes.
+ * cache of offsets until a time outside it makes Hermes look for a zone change. Once Hermes has
+ * noticed one, it empties the whole cache, so from then on all of Date's days are in one zone and
+ * checking one time checks them all. (The one conversion that notices the change can be in
+ * neither zone; if it's this check's, it reports a disagreement, which errs safe.) Comparing the
+ * wall time to the minute catches any offset difference, since zones differ by at least 15
+ * minutes.
  *
  * Intl is first checked against zones with known offsets at a fixed moment, not at `date`, so a
  * 12-hour clock or a broken zone option fails at any time of day. When Intl fails that check or

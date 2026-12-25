@@ -207,11 +207,23 @@ export class SyncEngine {
       state = next;
       await this.store.save(state);
     };
+    // Whether this pass has saved an empty kept zone. Only a save that went through counts: a
+    // failed one leaves the empty zone in memory but not on disk, so it's tried again.
+    let marked = false;
+    /** Empties the kept zone when the zone's name and the clock disagree; says whether they do. */
+    const markDisagreement = async () => {
+      if (this.source.inZone(this.source.timeZone(), this.now())) return false;
+      if (!marked) {
+        await save({ ...state, statsZone: "" });
+        marked = true;
+      }
+      return true;
+    };
     const send = async (changes: Upload) => {
       if (signal?.aborted) throw new SyncError("stopped", "Stopped.");
       // The clock can move during a run too. Its days went into these statistics, so if it now
       // disagrees with the zone's name, the kept zone is emptied before they leave the phone.
-      if (changes.dailyStats) await this.markDisagreement(() => state, save);
+      if (changes.dailyStats) await markDisagreement();
       const generation = await this.client.upload(
         { timeZone: this.source.timeZone(), ...changes },
         signal,
@@ -221,7 +233,7 @@ export class SyncEngine {
 
     await send({ characteristics: await this.source.characteristics() });
     const types = await this.source.types();
-    await this.checkZone(types, () => state, save);
+    await this.checkZone(types, () => state, save, markDisagreement);
     const failed: { label: string; message: string }[] = [];
     for (const type of types) {
       try {
@@ -240,16 +252,6 @@ export class SyncEngine {
     return failed;
   }
 
-  /** Empties the kept zone when the zone's name and the clock disagree; says whether they do. */
-  private async markDisagreement(
-    state: () => SyncState,
-    save: (next: SyncState) => Promise<void>,
-  ): Promise<boolean> {
-    if (this.source.inZone(this.source.timeZone(), this.now())) return false;
-    if (state().statsZone !== "") await save({ ...state(), statsZone: "" });
-    return true;
-  }
-
   /**
    * After the phone's time zone changed, marks every quantity type already sent as owing its
    * daily statistics for its whole history, so they're sent again in the new zone's days
@@ -265,8 +267,9 @@ export class SyncEngine {
     types: readonly HealthType[],
     state: () => SyncState,
     save: (next: SyncState) => Promise<void>,
+    markDisagreement: () => Promise<boolean>,
   ): Promise<void> {
-    if (await this.markDisagreement(state, save)) return;
+    if (await markDisagreement()) return;
     const zone = this.source.timeZone();
     const { statsZone, anchors } = state();
     if (statsZone === zone) return;
