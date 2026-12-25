@@ -91,7 +91,12 @@ class FakeHealth implements SyncSource {
   /** The zone whose days the clock gives, when it isn't the named zone's. */
   clockZone?: string;
   timeZone = () => this.zone;
-  inZone = (zone: string) => zone === (this.clockZone ?? this.zone);
+  /** The moments sync asked about. */
+  checkedAt: Date[] = [];
+  inZone = (zone: string, date: Date) => {
+    this.checkedAt.push(date);
+    return zone === (this.clockZone ?? this.zone);
+  };
   dayOf = (date: Date) => date.toISOString().slice(0, 10);
 }
 
@@ -671,15 +676,31 @@ describe("zone name and clock disagreeing", () => {
     expect(store.state.statsZone).toBe("Asia/Tokyo");
   });
 
-  it("marks a run cut short whose clock moved partway through", async () => {
+  it("empties the kept zone before statistics in the moved clock's days leave the phone", async () => {
     await settled();
     health.add(STEPS, [sample(3, STEPS, "2026-11-26")]);
     health.onChanges = () => {
       health.clockZone = "Asia/Tokyo";
     };
-    server.failAfter = server.uploads.length + 1;
-    await expect(engine().run()).rejects.toThrow("offline");
+    const upload = server.client.upload;
+    let zoneAtStats: string | undefined;
+    server.client.upload = async (changes, signal) => {
+      if (changes.dailyStats) {
+        zoneAtStats = store.state.statsZone;
+        // iOS ends the run as the statistics go out.
+        throw new SyncError("stopped", "Stopped.");
+      }
+      return upload(changes, signal);
+    };
+    await expect(engine().run()).rejects.toThrow("Stopped.");
+    expect(zoneAtStats).toBe("");
     expect(store.state.statsZone).toBe("");
+  });
+
+  it("asks about the sync's own moment", async () => {
+    await settled();
+    expect(health.checkedAt.length).toBeGreaterThan(0);
+    expect(health.checkedAt.every((date) => date.getTime() === NOW.getTime())).toBe(true);
   });
 
   it("resends after a first sync whose clock disagreed", async () => {

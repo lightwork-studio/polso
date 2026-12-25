@@ -209,6 +209,9 @@ export class SyncEngine {
     };
     const send = async (changes: Upload) => {
       if (signal?.aborted) throw new SyncError("stopped", "Stopped.");
+      // The clock can move during a run too. Its days went into these statistics, so if it now
+      // disagrees with the zone's name, the kept zone is emptied before they leave the phone.
+      if (changes.dailyStats) await this.markDisagreement(() => state, save);
       const generation = await this.client.upload(
         { timeZone: this.source.timeZone(), ...changes },
         signal,
@@ -220,25 +223,19 @@ export class SyncEngine {
     const types = await this.source.types();
     await this.checkZone(types, () => state, save);
     const failed: { label: string; message: string }[] = [];
-    try {
-      for (const type of types) {
-        try {
-          await this.syncType(type, () => state, save, send, report);
-        } catch (error) {
-          if (endsRun(error)) throw error;
-          failed.push({
-            label: type.label,
-            message:
-              error instanceof SyncError
-                ? error.message
-                : "Couldn't read it from Health, or couldn't save progress.",
-          });
-        }
+    for (const type of types) {
+      try {
+        await this.syncType(type, () => state, save, send, report);
+      } catch (error) {
+        if (endsRun(error)) throw error;
+        failed.push({
+          label: type.label,
+          message:
+            error instanceof SyncError
+              ? error.message
+              : "Couldn't read it from Health, or couldn't save progress.",
+        });
       }
-    } finally {
-      // The clock can move during a run too, even one cut short. If it did, some of its days may
-      // be in no known zone. A failure to save that is left to the next run's check.
-      await this.markDisagreement(() => state, save).catch(() => undefined);
     }
     return failed;
   }
@@ -261,8 +258,8 @@ export class SyncEngine {
    *
    * While the zone's name and the clock disagree, the run sends in the clock's days, which may be
    * neither the kept zone's nor the named one's. The kept zone becomes empty then (checked again
-   * at the end of the run), so the next run where they agree counts as a zone change and resends
-   * everything in that zone's days.
+   * before each upload of statistics), so the next run where they agree counts as a zone change
+   * and resends everything in that zone's days.
    */
   private async checkZone(
     types: readonly HealthType[],
