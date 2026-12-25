@@ -2,13 +2,15 @@
  * Whether the JS clock's local time at `date` is the wall time of the IANA zone `zone`.
  *
  * Polso reads the zone's name from Intl and local days from Date. After the phone's zone changes,
- * the two don't update together: Hermes' Date keeps a cached offset for times it has already
- * converted, while Intl asks iOS for the zone. Comparing the wall time to the minute catches any
- * offset difference, since zones differ by at least 15 minutes.
+ * the two don't update together: Intl asks iOS for the zone, while Hermes' Date answers from its
+ * cache of offsets until a time outside it makes Hermes look for a zone change. Hermes then
+ * empties the whole cache, so at any moment all of Date's days are in one zone, and checking one
+ * time checks them all. Comparing the wall time to the minute catches any offset difference,
+ * since zones differ by at least 15 minutes.
  *
  * Intl is first checked against zones with known offsets at a fixed moment, not at `date`, so a
- * 12-hour clock or a zone option Intl ignores fails at any time of day. When Intl fails that
- * check or can't answer, this says yes, as sync assumed before it checked.
+ * 12-hour clock or a broken zone option fails at any time of day. When Intl fails that check or
+ * can't answer, this says yes, as sync assumed before it checked.
  */
 export function inZone(zone: string, date: Date): boolean {
   if (!intlWorks()) return true;

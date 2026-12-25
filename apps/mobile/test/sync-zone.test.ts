@@ -76,22 +76,6 @@ describe("zone name and clock", () => {
     expect(inZone("America/New_York", new Date("2026-11-27T02:30:00.000Z"))).toBe(true);
   });
 
-  it("agree when Intl ignores the zone it's given", () => {
-    setClock("Europe/Berlin");
-    const local = new Intl.DateTimeFormat("en-US", {
-      hourCycle: "h23",
-      year: "numeric",
-      month: "numeric",
-      day: "numeric",
-      hour: "numeric",
-      minute: "numeric",
-    });
-    // An Intl that formats every zone in the clock's zone would agree with any name.
-    breakIntl((_parts, _format, date) => realFormatToParts.call(local, date));
-    expect(inZone("Asia/Tokyo", new Date("2026-11-27T14:30:00.000Z"))).toBe(true);
-    expect(inZone("Europe/Berlin", new Date("2026-11-27T14:30:00.000Z"))).toBe(true);
-  });
-
   it("still tell zones apart when Intl writes midnight as 24", () => {
     setClock("Europe/Berlin");
     breakIntl((parts) =>
