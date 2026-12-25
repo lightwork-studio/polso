@@ -89,6 +89,13 @@ Enterprise plans, and Polso uses the Free plan.
   year), commit the SHA-256 of the file Apple issued (`shasum -a 256 <file>`) there, not one read
   from EAS or from the log of a refused build. The same script starts the build plugin the lockfile pins, where
   `eas build --local` would download one.
+- **Pods:** the native build runs `pod install`, which takes any pod a native module names without
+  a version from CocoaPods' public repository at its newest release, and runs it in the build. So
+  `plugins/pinned-pods.js` pins each of those to an exact version, and CI's iOS job runs
+  `scripts/pod-pins.mts` on the `Podfile.lock` it generates: a pod from that repository without a
+  pin, a pin nothing needs, or a pod from git without a commit fails the check. When a dependency
+  update brings a new one, or needs a newer version, check its release and change the pin there.
+  Each change to the pins changes the runtime version, like any native change.
 
 **If the token leaks:**
 
