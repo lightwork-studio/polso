@@ -220,21 +220,37 @@ export class SyncEngine {
     const types = await this.source.types();
     await this.checkZone(types, () => state, save);
     const failed: { label: string; message: string }[] = [];
-    for (const type of types) {
-      try {
-        await this.syncType(type, () => state, save, send, report);
-      } catch (error) {
-        if (endsRun(error)) throw error;
-        failed.push({
-          label: type.label,
-          message:
-            error instanceof SyncError
-              ? error.message
-              : "Couldn't read it from Health, or couldn't save progress.",
-        });
+    try {
+      for (const type of types) {
+        try {
+          await this.syncType(type, () => state, save, send, report);
+        } catch (error) {
+          if (endsRun(error)) throw error;
+          failed.push({
+            label: type.label,
+            message:
+              error instanceof SyncError
+                ? error.message
+                : "Couldn't read it from Health, or couldn't save progress.",
+          });
+        }
       }
+    } finally {
+      // The clock can move during a run too, even one cut short. If it did, some of its days may
+      // be in no known zone. A failure to save that is left to the next run's check.
+      await this.markDisagreement(() => state, save).catch(() => undefined);
     }
     return failed;
+  }
+
+  /** Empties the kept zone when the zone's name and the clock disagree; says whether they do. */
+  private async markDisagreement(
+    state: () => SyncState,
+    save: (next: SyncState) => Promise<void>,
+  ): Promise<boolean> {
+    if (this.source.inZone(this.source.timeZone(), this.now())) return false;
+    if (state().statsZone !== "") await save({ ...state(), statsZone: "" });
+    return true;
   }
 
   /**
@@ -244,20 +260,18 @@ export class SyncEngine {
    * say where a type's history starts, the zone stays as it was and the next run tries again.
    *
    * While the zone's name and the clock disagree, the run sends in the clock's days, which may be
-   * neither the kept zone's nor the named one's. The kept zone becomes empty then, so the next run
-   * where they agree counts as a zone change and resends everything in that zone's days.
+   * neither the kept zone's nor the named one's. The kept zone becomes empty then (checked again
+   * at the end of the run), so the next run where they agree counts as a zone change and resends
+   * everything in that zone's days.
    */
   private async checkZone(
     types: readonly HealthType[],
     state: () => SyncState,
     save: (next: SyncState) => Promise<void>,
   ): Promise<void> {
+    if (await this.markDisagreement(state, save)) return;
     const zone = this.source.timeZone();
     const { statsZone, anchors } = state();
-    if (!this.source.inZone(zone, this.now())) {
-      if (statsZone !== "") await save({ ...state(), statsZone: "" });
-      return;
-    }
     if (statsZone === zone) return;
     // Without a zone yet (a first sync, or state from before zones were kept) the statistics
     // still to go are in this zone already.

@@ -57,7 +57,10 @@ class FakeHealth implements SyncSource {
   async types() {
     return this.typeList;
   }
+  /** Called on each read of changes, as something that happens during a run. */
+  onChanges?: () => void;
   async changes(type: HealthType, anchor: string | undefined, limit: number): Promise<Changes> {
+    this.onChanges?.();
     const entries = this.log.get(type.id) ?? [];
     const from = anchor === undefined ? 0 : Number(anchor);
     const slice = entries.slice(from, from + limit);
@@ -649,6 +652,34 @@ describe("zone name and clock disagreeing", () => {
     await engine().run();
     expect(health.statsCalls).toEqual([[STEPS.id, "sum", "2026-11-08", "2026-11-29"]]);
     expect(store.state.statsZone).toBe("Europe/Berlin");
+  });
+
+  it("resends after a run whose clock moved partway through", async () => {
+    await settled();
+    health.add(STEPS, [sample(3, STEPS, "2026-11-26")]);
+    health.onChanges = () => {
+      health.clockZone = "Asia/Tokyo";
+    };
+    await engine().run();
+    expect(store.state.statsZone).toBe("");
+    health.onChanges = undefined;
+    health.statsCalls = [];
+    health.zone = "Asia/Tokyo";
+    health.clockZone = undefined;
+    await engine().run();
+    expect(health.statsCalls).toEqual([[STEPS.id, "sum", "2026-11-08", "2026-11-29"]]);
+    expect(store.state.statsZone).toBe("Asia/Tokyo");
+  });
+
+  it("marks a run cut short whose clock moved partway through", async () => {
+    await settled();
+    health.add(STEPS, [sample(3, STEPS, "2026-11-26")]);
+    health.onChanges = () => {
+      health.clockZone = "Asia/Tokyo";
+    };
+    server.failAfter = server.uploads.length + 1;
+    await expect(engine().run()).rejects.toThrow("offline");
+    expect(store.state.statsZone).toBe("");
   });
 
   it("resends after a first sync whose clock disagreed", async () => {
