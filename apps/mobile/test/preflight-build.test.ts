@@ -27,8 +27,8 @@ if (process.env.GH_TOKEN !== undefined) call.ghToken = process.env.GH_TOKEN;
 if (command === "build") call.args = args;
 if (command === "build") call.env = {
   plugin: process.env.EAS_LOCAL_BUILD_PLUGIN_PATH,
-  embedded: process.env.EAS_UPDATE_UPLOAD_EMBEDDED_BUNDLE,
-  doctorOff: process.env.EAS_BUILD_DISABLE_EXPO_DOCTOR_STEP,
+  unsigned: process.env.POLSO_UNSIGNED_APP,
+  runtime: process.env.POLSO_EXPECTED_RUNTIME,
 };
 if (command === "submit") call.submit = JSON.parse(fs.readFileSync("eas.json", "utf8")).submit.preview.ios;
 fs.appendFileSync(process.env.TEST_CALLS, JSON.stringify(call) + "\\n");
@@ -120,7 +120,7 @@ it.skipIf(process.platform === "win32")(
             PATH: `${bin}:${process.env.PATH}`,
             HOME: work,
             CI: "true",
-            POLSO_BUILD_HERE: "true",
+            POLSO_UNSIGNED_APP: "/build/app.tar",
             GH_TOKEN: "github-token",
             ...(recorded ? { GITHUB_OUTPUT: output } : {}),
             ASC_API_KEY_P8: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
@@ -150,14 +150,14 @@ it.skipIf(process.platform === "win32")(
       );
       // Nothing eas-cli starts gets the GitHub token.
       for (const call of run.calls) expect(call.ghToken, call.command).toBeUndefined();
-      // The build runs the pinned plugin, after the check of the provisioning profile, and without
-      // the steps that download another eas-cli and expo-doctor.
+      // In place of a build, eas-cli runs the script that signs the other job's app, and only if
+      // that app has the runtime version resolved here.
       const build = run.calls.find((call) => call.command === "build");
       expect(build.args).toContain("--freeze-credentials");
       expect(build.env).toEqual({
         plugin: expect.stringMatching(/\/mobile\/scripts\/eas-local-build\.cjs$/),
-        embedded: "0",
-        doctorOff: "1",
+        unsigned: "/build/app.tar",
+        runtime: "native-runtime",
       });
       // eas submit would ask Apple to add the build once, often too early, and fail (#28).
       const submit = run.calls.find((call) => call.command === "submit").submit;

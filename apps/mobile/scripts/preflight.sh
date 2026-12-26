@@ -5,10 +5,11 @@
 # the native layer has changed (its fingerprint, which is also the app's runtime version, has no
 # build yet), a new build is made instead and submitted to TestFlight.
 #
-# Builds run on a GitHub macOS runner (`eas build --local`), not on EAS's build servers, so they
-# use no EAS build credits. Elsewhere in CI the script only says that a build is needed
-# (`build=true` in GITHUB_OUTPUT) and the Preflight workflow runs it again on macOS with
-# POLSO_BUILD_HERE=true. That run decides afresh, so a build that landed meanwhile gets an update.
+# Builds run on GitHub macOS runners, not on EAS's build servers, so they use no EAS build credits.
+# First the script only says that a build is needed (`build=true` in GITHUB_OUTPUT). Then the
+# Preflight workflow builds the app in a job without credentials (scripts/build-app.sh), and runs
+# this script again on macOS with POLSO_UNSIGNED_APP naming the result, to sign and submit it. That
+# run decides afresh, so a build that landed meanwhile gets an update.
 # Once Apple has processed a new build, the script reports its runtime (`built` in GITHUB_OUTPUT),
 # and the workflow's record job records it on GitHub for later runs to find.
 #
@@ -16,8 +17,8 @@
 # build also needs ASC_API_KEY_P8 (the App Store Connect API key's contents), ASC_API_KEY_ID and
 # ASC_API_ISSUER_ID. These and GH_TOKEN are taken out of the environment first, so no other command
 # run here gets them, and the key is written to a file outside the project only for the upload.
-# That keeps it from being captured by accident, not from a hostile dependency: the build runs on
-# the same runner as the same user, with EXPO_TOKEN and the signing certificate it needs anyway.
+# That keeps it from being captured by accident, not from a hostile npm package: eas-cli and the app
+# config run here with packages from the lockfile. Pods and the native build never run here.
 # Set FORCE_BUILD=true to build even when a compatible build exists. Set PREFLIGHT_SHA to the
 # commit being shipped; when it is no longer the tip of main, nothing ships.
 set -euo pipefail
@@ -137,8 +138,8 @@ if [ "${CI:-}" != "true" ]; then
   echo "A new build is needed; builds run from CI only." >&2
   exit 1
 fi
-if [ "${POLSO_BUILD_HERE:-false}" != "true" ]; then
-  : "${GITHUB_OUTPUT:?A new build is needed; set POLSO_BUILD_HERE=true on macOS to make it}"
+if [ -z "${POLSO_UNSIGNED_APP:-}" ]; then
+  : "${GITHUB_OUTPUT:?A new build is needed; the Preflight workflow makes it}"
   echo "No build for this runtime yet; the build runs on macOS next."
   printf 'build=true\nruntime=%s\n' "$runtime" >> "$GITHUB_OUTPUT"
   report "Commit $commit needs a new build, made on macOS."
@@ -149,12 +150,12 @@ fi
 : "${asc_issuer_id:?A new build needs ASC_API_ISSUER_ID}"
 : "${GITHUB_OUTPUT:?A new build is recorded through GITHUB_OUTPUT, which the workflow sets}"
 # The decide job resolved the runtime on Linux. If macOS resolves another, every later push needs
-# this job to publish its update: still correct, but slow.
+# a build and this job to publish its update: still correct, but slow.
 if [ -n "${POLSO_DECIDED_RUNTIME:-}" ] && [ "$POLSO_DECIDED_RUNTIME" != "$runtime" ]; then
   echo "::warning::The decide job resolved runtime $POLSO_DECIDED_RUNTIME, macOS resolves $runtime."
 fi
 
-echo "No build for this runtime yet; building here and submitting to TestFlight."
+echo "No build for this runtime yet; signing the new one and submitting it to TestFlight."
 # The submission key is added to eas.json for this run only, and the group is taken out: eas submit
 # asks Apple to add the build to it only once, often too early (#28), and then fails.
 backup="$(mktemp)"
@@ -162,11 +163,10 @@ work="$(mktemp -d)"
 ipa="$work/PolsoPreview.ipa"
 cp eas.json "$backup"
 trap 'cp "$backup" eas.json; rm -rf "$backup" "$work"' EXIT
-# As in release-store.sh: the pinned build plugin and provisioning profile, which eas-cli must not
-# replace on EAS, and no unpinned downloads that would run with the Expo token.
+# As in release-store.sh: signs the app with the pinned provisioning profile, which eas-cli must
+# not replace on EAS, and only if it has this runtime version.
 export EAS_LOCAL_BUILD_PLUGIN_PATH="$PWD/scripts/eas-local-build.cjs"
-export EAS_UPDATE_UPLOAD_EMBEDDED_BUNDLE=0
-export EAS_BUILD_DISABLE_EXPO_DOCTOR_STEP=1
+export POLSO_EXPECTED_RUNTIME="$runtime"
 eas build --platform ios --profile preview --local --non-interactive --freeze-credentials \
   --output "$ipa"
 key="$work/asc-api-key.p8"

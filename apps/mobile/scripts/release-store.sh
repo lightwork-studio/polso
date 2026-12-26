@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Releases Polso, the App Store app, for the App Store workflow (.github/workflows/app-store.yml).
 #
-#   release-store.sh vX.Y.Z build   Builds the tag's commit on this macOS runner (`eas build
-#                                   --local`), uploads it to App Store Connect, and reports its
-#                                   fingerprint, the runtime version updates name (`built` in
-#                                   GITHUB_OUTPUT). The workflow's record job records it on GitHub.
+#   release-store.sh vX.Y.Z build   Signs the app the workflow's build job made from the tag's
+#                                   commit (scripts/build-app.sh), uploads it to App Store Connect,
+#                                   and reports its fingerprint, the runtime version updates name
+#                                   (`built` in GITHUB_OUTPUT). The workflow's record job records it
+#                                   on GitHub. Needs macOS.
 #   release-store.sh vX.Y.Z ota     Publishes the checked-out commit, a fix on top of the release
 #                                   App Review approved, as an update on the production channel,
 #                                   for the store builds with the same native layer.
@@ -13,13 +14,14 @@
 # commit of main for an update. POLSO_STORE_TAG_COMMIT, when set, is the tag's commit as the
 # workflow verified it; a tag that moved since stops the run.
 #
-# Needs EXPO_TOKEN. A build also needs the App Store key: ASC_API_KEY_P8 (the key file's
+# Needs EXPO_TOKEN. A build also needs POLSO_UNSIGNED_APP, the archive build-app.sh wrote in a job
+# without credentials, and the App Store key: ASC_API_KEY_P8 (the key file's
 # contents), ASC_API_KEY_ID and ASC_API_ISSUER_ID. An update needs POLSO_APPROVED_STORE_TAG, the
 # release App Review approved, and GH_TOKEN to read the build records (outside CI, gh's own login
 # reads them). The App Store key and GH_TOKEN are taken out of the environment first, so no other
 # command run here gets them, and the key is written to a file outside the project only for the
 # upload. As in preflight.sh, that keeps it from being captured by accident, not from a hostile
-# dependency.
+# npm package.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -101,6 +103,7 @@ if [ "$mode" = build ]; then
   : "${asc_key:?A build needs ASC_API_KEY_P8}"
   : "${asc_key_id:?A build needs ASC_API_KEY_ID}"
   : "${asc_issuer_id:?A build needs ASC_API_ISSUER_ID}"
+  : "${POLSO_UNSIGNED_APP:?A build needs POLSO_UNSIGNED_APP, the app to sign}"
 fi
 
 # A build and the updates it takes must be bundled with the same settings, which come from this
@@ -208,19 +211,17 @@ if [ "${CI:-}" != "true" ]; then
 fi
 : "${GITHUB_OUTPUT:?A build is recorded through GITHUB_OUTPUT, which the workflow sets}"
 
-echo "Building $tag here and uploading it to App Store Connect."
+echo "Signing $tag here and uploading it to App Store Connect."
 # The submission key is added to eas.json for this run only.
 backup="$(mktemp)"
 work="$(mktemp -d)"
 ipa="$work/Polso.ipa"
 cp eas.json "$backup"
 trap 'cp "$backup" eas.json; rm -rf "$backup" "$work"' EXIT
-# Builds with the pinned build plugin, and only with the pinned provisioning profile.
+# `eas build --local` gets the next build number and the signing credentials from EAS. In place of a
+# build it starts this script, which signs the app, and only with the pinned provisioning profile.
 export EAS_LOCAL_BUILD_PLUGIN_PATH="$PWD/scripts/eas-local-build.cjs"
-# Without these the build downloads two more unpinned packages and runs them with the Expo token:
-# another eas-cli, to record the embedded bundle on EAS, and expo-doctor, before the app is built.
-export EAS_UPDATE_UPLOAD_EMBEDDED_BUNDLE=0
-export EAS_BUILD_DISABLE_EXPO_DOCTOR_STEP=1
+export POLSO_EXPECTED_RUNTIME="$runtime"
 # Frozen: eas-cli fails on a bad profile instead of replacing it on EAS with one that isn't pinned.
 eas build --platform ios --profile production --local --non-interactive --freeze-credentials \
   --output "$ipa"
