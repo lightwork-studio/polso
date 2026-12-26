@@ -18,6 +18,11 @@ on:
         default: false
 permissions:
   contents: read
+# One run at a time, from its decision to its build record, and in commit order. So nothing newer
+# ships while a build is made, and the next run finds that build. Queued runs are kept.
+concurrency:
+  group: preflight
+  queue: max
 
 jobs:
   # Publishes an update, or says that the native layer needs a new build, which build makes.
@@ -43,10 +48,6 @@ jobs:
       build: ${{ steps.deploy.outputs.build }}
       runtime: ${{ steps.deploy.outputs.runtime }}
       sha: ${{ steps.target.outputs.sha }}
-    # Updates must go out in commit order; keep queued runs so none evicts a newer revision.
-    concurrency:
-      group: preflight
-      queue: max
     steps:
       - name: Check the switch
         id: enabled
@@ -158,8 +159,8 @@ jobs:
   publish:
     needs: [decide, build]
     environment: polso-preflight
-    # Signing needs macOS.
-    runs-on: xcode-27
+    # Signing needs macOS, but no particular Xcode.
+    runs-on: macos-26
     timeout-minutes: 60
     permissions:
       contents: read
@@ -167,10 +168,6 @@ jobs:
     outputs:
       built: ${{ steps.publish.outputs.built }}
       processed: ${{ steps.publish.outputs.processed }}
-    # One group with decide: both can publish updates, which must go out in commit order.
-    concurrency:
-      group: preflight
-      queue: max
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -199,6 +196,9 @@ jobs:
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
           PREFLIGHT_SHA: ${{ needs.decide.outputs.sha }}
+          # Main may move while the app is built, and that build still ships. A re-run doesn't hold
+          # the queue since the decision, so a newer revision may have shipped before it.
+          PREFLIGHT_DECIDED: ${{ github.run_attempt == 1 }}
           FORCE_BUILD: ${{ inputs.build == true }}
           POLSO_UNSIGNED_APP: ${{ runner.temp }}/unsigned/app.tar
           POLSO_DECIDED_RUNTIME: ${{ needs.decide.outputs.runtime }}

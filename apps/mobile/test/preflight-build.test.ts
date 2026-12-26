@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -33,7 +34,11 @@ if (command === "build") call.env = {
 if (command === "submit") call.submit = JSON.parse(fs.readFileSync("eas.json", "utf8")).submit.preview.ios;
 fs.appendFileSync(process.env.TEST_CALLS, JSON.stringify(call) + "\\n");
 if (command === "env:exec") console.log(JSON.stringify({ runtimeVersion: "native-runtime" }));
-else if (command === "build") fs.copyFileSync(process.env.TEST_IPA, args[args.indexOf("--output") + 1]);
+else if (command === "build") {
+  console.log("::set-output name=built::from-the-app");
+  if (process.env.TEST_BUILD_FAILS) process.exit(4);
+  fs.copyFileSync(process.env.TEST_IPA, args[args.indexOf("--output") + 1]);
+}
 else if (command === "build:list") console.log("[]");
 else if (command !== "submit") process.exit(2);
 `;
@@ -110,7 +115,10 @@ it.skipIf(process.platform === "win32")(
 
       const calls = join(work, "calls.jsonl");
       const output = join(work, "github-output");
-      const preflight = (added: string, { state = "VALID", recorded = true } = {}) => {
+      const preflight = (
+        added: string,
+        { state = "VALID", recorded = true, env = {} as Record<string, string> } = {},
+      ) => {
         rmSync(calls, { force: true });
         writeFileSync(output, "");
         const run = spawnSync("bash", [join(cwd, "scripts", "preflight.sh")], {
@@ -131,11 +139,12 @@ it.skipIf(process.platform === "win32")(
             TEST_IPA: ipa,
             TEST_ADDED: added,
             TEST_STATE: state,
+            ...env,
           },
         });
-        const made = readFileSync(calls, "utf8")
-          .trim()
+        const made = (existsSync(calls) ? readFileSync(calls, "utf8") : "")
           .split("\n")
+          .filter(Boolean)
           .map((line) => JSON.parse(line));
         return { ...run, calls: made, output: readFileSync(output, "utf8") };
       };
@@ -185,6 +194,38 @@ it.skipIf(process.platform === "win32")(
       expect(rejected.stderr).toContain("run Preflight with build ticked");
       expect(rejected.calls.at(-1)?.command).toBe("submit");
       expect(rejected.output).toBe("");
+
+      // The runner obeys no command in what signing prints, which may quote the untrusted app, and
+      // listens again afterwards, also when signing failed.
+      const unsigned = preflight("204", { env: { TEST_BUILD_FAILS: "1" } });
+      expect(unsigned.status).toBe(4);
+      expect(unsigned.calls.at(-1)?.command).toBe("build");
+      expect(unsigned.output).toBe("");
+      for (const { stdout } of [run, unsigned]) {
+        expect(stdout).toMatch(
+          /^::stop-commands::([0-9a-f-]{36})\n(.*\n)*::set-output name=built::from-the-app\n(.*\n)*::\1::$/m,
+        );
+      }
+
+      // Main may move while the app is built. The workflow keeps later runs waiting meanwhile, so
+      // the build still ships; a re-run doesn't know what shipped since, so it ships nothing.
+      const git = (...args: string[]) =>
+        execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+      const sha = git("rev-parse", "HEAD").trim();
+      git("clone", "-q", "--bare", cwd, join(work, "origin.git"));
+      git("remote", "add", "origin", join(work, "origin.git"));
+      const later = git(
+        ...["-c", "user.name=Test", "-c", "user.email=test@example.invalid"],
+        ...["commit-tree", "-p", sha, "-m", "Later", `${sha}^{tree}`],
+      ).trim();
+      git("push", "-q", "origin", `${later}:refs/heads/main`);
+      const moved = preflight("204", { env: { PREFLIGHT_SHA: sha, PREFLIGHT_DECIDED: "true" } });
+      expect(moved.status, moved.stderr).toBe(0);
+      expect(moved.output).toMatch(/^built=native-runtime\n/);
+      const rerun = preflight("204", { env: { PREFLIGHT_SHA: sha, PREFLIGHT_DECIDED: "false" } });
+      expect(rerun.status, rerun.stderr).toBe(0);
+      expect(rerun.stdout).toContain(`::notice::${sha} is no longer the tip of main (${later})`);
+      expect(rerun.calls).toEqual([]);
 
       // A build that couldn't be recorded would be built again on every push: none starts.
       const unrecordable = preflight("204", { recorded: false });

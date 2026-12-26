@@ -64,6 +64,8 @@ if (command === "env:exec") {
   const live = process.env.TEST_LIVE_COMMIT || null;
   console.log(JSON.stringify([{ group: "group-1", runtimeVersion: "native-runtime", gitCommitHash: live }]));
 } else if (command === "build") {
+  console.log("::set-output name=built::from-the-app");
+  if (process.env.TEST_BUILD_FAILS) process.exit(4);
   fs.copyFileSync(process.env.TEST_IPA, flag("--output"));
 } else if (!["update", "submit", "install"].includes(command)) process.exit(2);
 `;
@@ -201,6 +203,18 @@ it.skipIf(process.platform === "win32")(
 
       // The maintainer must be able to tell this build from any other in App Store Connect.
       expect(build.stdout).toContain("Uploaded v1.2.3 as build 42.");
+
+      // The runner obeys no command in what signing prints, which may quote the untrusted app, and
+      // listens again afterwards, also when signing failed.
+      const unsigned = release("build", { TEST_BUILD_FAILS: "1" });
+      expect(unsigned.status).toBe(4);
+      expect(unsigned.calls.at(-1)?.command).toBe("build");
+      expect(unsigned.output).toBe("");
+      for (const { stdout } of [build, unsigned]) {
+        expect(stdout).toMatch(
+          /^::stop-commands::([0-9a-f-]{36})\n(.*\n)*::set-output name=built::from-the-app\n(.*\n)*::\1::$/m,
+        );
+      }
 
       // A build that isn't the release, or couldn't take its fixes, is never uploaded.
       for (const [wrong, message] of [

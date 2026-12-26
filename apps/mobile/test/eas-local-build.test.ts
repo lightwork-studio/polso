@@ -65,7 +65,7 @@ console.log(${JSON.stringify(JSON.stringify(config))});`,
   writeFileSync(
     join(work, "scripts", "sign-app.cjs"),
     `exports.signApp = (request) => {
-  if (process.env.TEST_SIGN_FAILS) throw new Error("The build holds another program");
+  if (process.env.TEST_SIGN_FAILS) throw new Error("The build's version is 1\\n::set-output name=built::x");
   const secrets = ["EXPO_TOKEN", "EAS_LOCAL_BUILD_PLUGIN_INPUT"].filter((name) => process.env[name]);
   require("node:fs").writeFileSync(${JSON.stringify(join(work, "started"))}, JSON.stringify({ ...request, secrets }));
 };`,
@@ -136,7 +136,8 @@ it("signs only with the provisioning profile committed for the build profile", (
   // eas-cli must see the failure, or the release would go on to upload.
   const failed = build(job, { TEST_SIGN_FAILS: "1" });
   expect(failed.status).toBe(1);
-  expect(failed.stderr).toContain("Refusing to sign: The build holds another program");
+  // The app can't start a line of its own with it.
+  expect(failed.stderr).toContain("The build's version is 1?::set-output name=built::x");
 });
 
 // Fails if eas-cli starts the build another way or hands the job over differently.

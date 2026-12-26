@@ -34,6 +34,14 @@ it("builds the app in a job that holds nothing to steal", () => {
     expect(all[name], name).toContain("ref: ${{ needs.decide.outputs.sha }}");
   }
   expect(all.publish).toMatch(/needs: \[decide, build\]$/m);
+  // publish ships that commit even if main moved, which is safe only while later runs wait for
+  // this whole run, and not in a re-run.
+  expect(workflow).toMatch(/^concurrency:\n {2}group: preflight\n {2}queue: max\n/m);
+  expect(workflow.match(/concurrency:/g)).toHaveLength(1);
+  expect(workflow.match(/PREFLIGHT_DECIDED: .*/g)).toEqual([
+    "PREFLIGHT_DECIDED: ${{ github.run_attempt == 1 }}",
+  ]);
+  expect(all.publish).toContain("PREFLIGHT_DECIDED:");
 });
 
 it("hands the release credentials only to the steps that check or use them", () => {

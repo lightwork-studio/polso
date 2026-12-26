@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -77,6 +78,7 @@ if (fs.statSync(target).isDirectory()) {
   fs.writeFileSync(target + "/_CodeSignature/CodeResources", "");
 }`,
   plutil: `
+if (args[0] === "-convert") process.exit(0);
 if (args[0] !== "-replace" || args[2] !== "-string") process.exit(2);
 const [key, value, file] = [args[1], args[3], args[4]];
 const text = fs.readFileSync(file, "utf8");
@@ -254,6 +256,11 @@ it.skipIf(process.platform === "win32")(
       // Packed, it would carry a file of the job that holds the credentials.
       [link("Polso.app/key", "/etc/passwd"), "a link or special file", "Polso.app/key"],
       [link("Symbols/all", "/"), "a link or special file", "Symbols/all"],
+      [
+        () => linkSync(join(app, "Polso"), join(app, "Copy")),
+        "a link or special file",
+        "Polso.app/Copy",
+      ],
     ] as [() => void, string, string?][]) {
       const before = ["Info.plist", "Expo.plist", "EXUpdates.bundle/fingerprint"].map(
         (path) => [join(app, path), readFileSync(join(app, path))] as const,
@@ -268,6 +275,9 @@ it.skipIf(process.platform === "win32")(
       if (undo) rmSync(join(work, "build", undo), { recursive: true });
     }
     expect(sign({ buildNumber: "" }).stderr).toContain("Not a build number");
+    // Crash reports would name no functions, which nobody would notice until the first crash.
+    rmSync(join(work, "build", "Symbols", "A.symbols"));
+    expect(sign().stderr).toContain("The build has no crash symbols");
   },
 );
 

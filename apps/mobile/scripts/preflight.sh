@@ -20,7 +20,8 @@
 # That keeps it from being captured by accident, not from a hostile npm package: eas-cli and the app
 # config run here with packages from the lockfile. Pods and the native build never run here.
 # Set FORCE_BUILD=true to build even when a compatible build exists. Set PREFLIGHT_SHA to the
-# commit being shipped; when it is no longer the tip of main, nothing ships.
+# commit being shipped; when it is no longer the tip of main, nothing ships, unless
+# PREFLIGHT_DECIDED=true says that this workflow run already checked that and kept later runs waiting.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -47,8 +48,8 @@ if [ -n "${PREFLIGHT_SHA:-}" ]; then
     exit 1
   fi
   tip="$(git ls-remote origin refs/heads/main | cut -f1)"
-  if [ "$tip" != "$PREFLIGHT_SHA" ]; then
-    echo "$PREFLIGHT_SHA is no longer the tip of main ($tip); skipping."
+  if [ "$tip" != "$PREFLIGHT_SHA" ] && [ "${PREFLIGHT_DECIDED:-false}" != true ]; then
+    echo "::notice::$PREFLIGHT_SHA is no longer the tip of main ($tip). Nothing ships."
     exit 0
   fi
 fi
@@ -167,8 +168,15 @@ trap 'cp "$backup" eas.json; rm -rf "$backup" "$work"' EXIT
 # not replace on EAS, and only if it has this runtime version.
 export EAS_LOCAL_BUILD_PLUGIN_PATH="$PWD/scripts/eas-local-build.cjs"
 export POLSO_EXPECTED_RUNTIME="$runtime"
+# The app is untrusted, and the runner obeys commands such as ::set-output in anything a step prints.
+# So it takes none from here on, until it reads this token again.
+resume="$(node -p 'crypto.randomUUID()')"
+echo "::stop-commands::$resume"
+status=0
 eas build --platform ios --profile preview --local --non-interactive --freeze-credentials \
-  --output "$ipa"
+  --output "$ipa" || status=$?
+echo "::$resume::"
+if [ "$status" -ne 0 ]; then exit "$status"; fi
 key="$work/asc-api-key.p8"
 (umask 077 && printf '%s\n' "$asc_key" > "$key")
 KEY_PATH="$key" KEY_ID="$asc_key_id" ISSUER_ID="$asc_issuer_id" node -e '

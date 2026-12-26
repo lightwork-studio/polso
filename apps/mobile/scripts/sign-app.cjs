@@ -128,8 +128,15 @@ function signApp({ archive, ipa, credentials, buildNumber, expected }) {
     run("tar", ["-xf", archive, "-C", unpacked]);
     const { app: built } = checkedApp(unpacked, expected);
     const symbols = join(unpacked, "Symbols");
-    if (fs.existsSync(symbols)) fs.renameSync(symbols, join(work, "ipa", "Symbols"));
+    if (!fs.existsSync(symbols) || fs.readdirSync(symbols).length === 0) {
+      throw new Error("The build has no crash symbols.");
+    }
+    fs.renameSync(symbols, join(work, "ipa", "Symbols"));
     fs.renameSync(built, join(payload, basename(built)));
+    // Checked again as iOS reads them: of a key given twice, Apple's parser may take the other one.
+    for (const name of ["Info.plist", "Expo.plist"]) {
+      run("plutil", ["-convert", "binary1", join(payload, basename(built), name)]);
+    }
     const { app, code } = checkedApp(payload, expected);
 
     const profile = join(app, "embedded.mobileprovision");
@@ -173,7 +180,8 @@ function signApp({ archive, ipa, credentials, buildNumber, expected }) {
     const sign = ["--force", "--sign", identity, "--keychain", keychain, "--timestamp=none"];
     for (const path of code) run("codesign", [...sign, path]);
     run("codesign", [...sign, "--generate-entitlement-der", "--entitlements", entitlements, app]);
-    run("codesign", ["--verify", "--deep", "--strict", app]);
+    // Also that the certificate chains to Apple, which App Store Connect would refuse only later.
+    run("codesign", ["--verify", "--deep", "--strict", "-R=anchor apple generic", app]);
 
     fs.rmSync(ipa, { force: true });
     run("zip", ["-qry", ipa, "."], { cwd: join(work, "ipa") });
