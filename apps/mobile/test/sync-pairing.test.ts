@@ -184,6 +184,7 @@ describe("sync controller", () => {
       firstDay: async () => undefined,
       characteristics: async () => ({}),
       timeZone: () => "UTC",
+      inZone: () => true,
       dayOf: (d) => d.toISOString().slice(0, 10),
     };
     const deps: SyncDeps = {
@@ -529,6 +530,7 @@ describe("sync controller races", () => {
         firstDay: async () => undefined,
         characteristics: async () => ({}),
         timeZone: () => "UTC",
+        inZone: () => true,
         dayOf: (d) => d.toISOString().slice(0, 10),
       },
       canRead: async () => true,
@@ -648,6 +650,7 @@ describe("syncing in the background", () => {
         firstDay: async () => undefined,
         characteristics: async () => ({}),
         timeZone: () => "UTC",
+        inZone: () => true,
         dayOf: (d) => d.toISOString().slice(0, 10),
       },
       canRead: async () => true,

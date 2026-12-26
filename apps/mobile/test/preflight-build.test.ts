@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -27,15 +28,22 @@ if (process.env.GH_TOKEN !== undefined) call.ghToken = process.env.GH_TOKEN;
 if (command === "build") call.args = args;
 if (command === "build") call.env = {
   plugin: process.env.EAS_LOCAL_BUILD_PLUGIN_PATH,
-  embedded: process.env.EAS_UPDATE_UPLOAD_EMBEDDED_BUNDLE,
-  doctorOff: process.env.EAS_BUILD_DISABLE_EXPO_DOCTOR_STEP,
+  unsigned: process.env.POLSO_UNSIGNED_APP,
+  runtime: process.env.POLSO_EXPECTED_RUNTIME,
 };
 if (command === "submit") call.submit = JSON.parse(fs.readFileSync("eas.json", "utf8")).submit.preview.ios;
 fs.appendFileSync(process.env.TEST_CALLS, JSON.stringify(call) + "\\n");
 if (command === "env:exec") console.log(JSON.stringify({ runtimeVersion: "native-runtime" }));
-else if (command === "build") fs.copyFileSync(process.env.TEST_IPA, args[args.indexOf("--output") + 1]);
+else if (command === "build") {
+  console.error("::set-output name=built::from-the-app");
+  if (process.env.TEST_BUILD_FAILS) process.exit(4);
+  fs.copyFileSync(process.env.TEST_IPA, args[args.indexOf("--output") + 1]);
+}
 else if (command === "build:list") console.log("[]");
-else if (command !== "submit") process.exit(2);
+else if (command === "submit") {
+  console.error("::set-output name=built::from-the-upload");
+  if (process.env.TEST_SUBMIT_FAILS) process.exit(5);
+} else process.exit(2);
 `;
 
 // Stands in for gh: GitHub has no build records yet.
@@ -63,6 +71,16 @@ globalThis.fetch = async (url, init) => {
   return Response.json({ data });
 };
 `;
+
+/** What the run printed while the runner obeyed no command in it: everything after signing began. */
+function muted({ stdout, stderr }: { stdout: string; stderr: string }) {
+  const [, before, token, printed] =
+    stdout.match(/^([\s\S]*?)::stop-commands::([0-9a-f-]{36})\n([\s\S]*)\n::\2::\n$/) ?? [];
+  expect(printed, stdout).toBeDefined();
+  expect(printed).not.toContain(token);
+  expect(`${before}${stderr}`).not.toContain("::set-output");
+  return printed;
+}
 
 it.skipIf(process.platform === "win32")(
   "reports a build for the record job once Apple has processed it, then adds it to the TestFlight group",
@@ -110,7 +128,10 @@ it.skipIf(process.platform === "win32")(
 
       const calls = join(work, "calls.jsonl");
       const output = join(work, "github-output");
-      const preflight = (added: string, { state = "VALID", recorded = true } = {}) => {
+      const preflight = (
+        added: string,
+        { state = "VALID", recorded = true, env = {} as Record<string, string> } = {},
+      ) => {
         rmSync(calls, { force: true });
         writeFileSync(output, "");
         const run = spawnSync("bash", [join(cwd, "scripts", "preflight.sh")], {
@@ -120,7 +141,7 @@ it.skipIf(process.platform === "win32")(
             PATH: `${bin}:${process.env.PATH}`,
             HOME: work,
             CI: "true",
-            POLSO_BUILD_HERE: "true",
+            POLSO_UNSIGNED_APP: "/build/app.tar",
             GH_TOKEN: "github-token",
             ...(recorded ? { GITHUB_OUTPUT: output } : {}),
             ASC_API_KEY_P8: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
@@ -131,11 +152,12 @@ it.skipIf(process.platform === "win32")(
             TEST_IPA: ipa,
             TEST_ADDED: added,
             TEST_STATE: state,
+            ...env,
           },
         });
-        const made = readFileSync(calls, "utf8")
-          .trim()
+        const made = (existsSync(calls) ? readFileSync(calls, "utf8") : "")
           .split("\n")
+          .filter(Boolean)
           .map((line) => JSON.parse(line));
         return { ...run, calls: made, output: readFileSync(output, "utf8") };
       };
@@ -150,14 +172,14 @@ it.skipIf(process.platform === "win32")(
       );
       // Nothing eas-cli starts gets the GitHub token.
       for (const call of run.calls) expect(call.ghToken, call.command).toBeUndefined();
-      // The build runs the pinned plugin, after the check of the provisioning profile, and without
-      // the steps that download another eas-cli and expo-doctor.
+      // In place of a build, eas-cli runs the script that signs the other job's app, and only if
+      // that app has the runtime version resolved here.
       const build = run.calls.find((call) => call.command === "build");
       expect(build.args).toContain("--freeze-credentials");
       expect(build.env).toEqual({
         plugin: expect.stringMatching(/\/mobile\/scripts\/eas-local-build\.cjs$/),
-        embedded: "0",
-        doctorOff: "1",
+        unsigned: "/build/app.tar",
+        runtime: "native-runtime",
       });
       // eas submit would ask Apple to add the build once, often too early, and fail (#28).
       const submit = run.calls.find((call) => call.command === "submit").submit;
@@ -173,18 +195,54 @@ it.skipIf(process.platform === "win32")(
       // Testers don't have this build, so the run fails and says what to do, but it is recorded.
       const refused = preflight("409");
       expect(refused.status).toBe(1);
-      expect(refused.stderr).toContain("Apple refused the build: HTTP 409: Not allowed");
-      expect(refused.stderr).toContain("Add it to the Preflight group in App Store Connect");
+      expect(muted(refused)).toContain("Apple refused the build: HTTP 409: Not allowed");
+      expect(refused.stdout).toContain("Add it to the Preflight group in App Store Connect");
       expect(refused.calls.map((call) => call.command).slice(-order.length)).toEqual(order);
       expect(refused.output).toMatch(/^built=native-runtime\n/);
 
       // Recorded, a build no tester can install would make later commits ship as updates to it.
       const rejected = preflight("204", { state: "INVALID" });
       expect(rejected.status).toBe(1);
-      expect(rejected.stderr).toContain("processing of the build ended as INVALID");
-      expect(rejected.stderr).toContain("run Preflight with build ticked");
+      expect(muted(rejected)).toContain("processing of the build ended as INVALID");
+      expect(rejected.stdout).toContain("run Preflight with build ticked");
       expect(rejected.calls.at(-1)?.command).toBe("submit");
       expect(rejected.output).toBe("");
+
+      // The runner obeys no command in what a step prints about the untrusted app, and listens again
+      // at the very end, also when signing or the upload failed.
+      const unsigned = preflight("204", { env: { TEST_BUILD_FAILS: "1" } });
+      expect(unsigned.status).toBe(4);
+      expect(unsigned.calls.at(-1)?.command).toBe("build");
+      expect(unsigned.output).toBe("");
+      const unsent = preflight("204", { env: { TEST_SUBMIT_FAILS: "1" } });
+      expect(unsent.status).toBe(5);
+      expect(unsent.output).toBe("");
+      for (const each of [run, unsigned, unsent]) {
+        expect(muted(each)).toContain("::set-output name=built::from-the-app");
+      }
+      for (const each of [run, unsent]) {
+        expect(muted(each)).toContain("::set-output name=built::from-the-upload");
+      }
+
+      // Main may move while the app is built. The workflow keeps later runs waiting meanwhile, so
+      // the build still ships; a re-run doesn't know what shipped since, so it ships nothing.
+      const git = (...args: string[]) =>
+        execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+      const sha = git("rev-parse", "HEAD").trim();
+      git("clone", "-q", "--bare", cwd, join(work, "origin.git"));
+      git("remote", "add", "origin", join(work, "origin.git"));
+      const later = git(
+        ...["-c", "user.name=Test", "-c", "user.email=test@example.invalid"],
+        ...["commit-tree", "-p", sha, "-m", "Later", `${sha}^{tree}`],
+      ).trim();
+      git("push", "-q", "origin", `${later}:refs/heads/main`);
+      const moved = preflight("204", { env: { PREFLIGHT_SHA: sha, PREFLIGHT_DECIDED: "true" } });
+      expect(moved.status, moved.stderr).toBe(0);
+      expect(moved.output).toMatch(/^built=native-runtime\n/);
+      const rerun = preflight("204", { env: { PREFLIGHT_SHA: sha, PREFLIGHT_DECIDED: "false" } });
+      expect(rerun.status, rerun.stderr).toBe(0);
+      expect(rerun.stdout).toContain(`::notice::${sha} is no longer the tip of main (${later})`);
+      expect(rerun.calls).toEqual([]);
 
       // A build that couldn't be recorded would be built again on every push: none starts.
       const unrecordable = preflight("204", { recorded: false });

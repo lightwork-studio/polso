@@ -148,6 +148,7 @@ export function sampleSyncController(now: () => Date = () => new Date()): SyncCo
       firstDay: notSent,
       characteristics: notSent,
       timeZone: () => "UTC",
+      inZone: () => true,
       dayOf: (date) => date.toISOString().slice(0, 10),
     },
     canRead: async () => true,
