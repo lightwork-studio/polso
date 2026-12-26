@@ -40,8 +40,10 @@ else if (command === "build") {
   fs.copyFileSync(process.env.TEST_IPA, args[args.indexOf("--output") + 1]);
 }
 else if (command === "build:list") console.log("[]");
-else if (command === "submit") console.error("::set-output name=built::from-the-upload");
-else process.exit(2);
+else if (command === "submit") {
+  console.error("::set-output name=built::from-the-upload");
+  if (process.env.TEST_SUBMIT_FAILS) process.exit(5);
+} else process.exit(2);
 `;
 
 // Stands in for gh: GitHub has no build records yet.
@@ -69,6 +71,16 @@ globalThis.fetch = async (url, init) => {
   return Response.json({ data });
 };
 `;
+
+/** What the run printed while the runner obeyed no command in it: everything after signing began. */
+function muted({ stdout, stderr }: { stdout: string; stderr: string }) {
+  const [, before, token, printed] =
+    stdout.match(/^([\s\S]*?)::stop-commands::([0-9a-f-]{36})\n([\s\S]*)\n::\2::\n$/) ?? [];
+  expect(printed, stdout).toBeDefined();
+  expect(printed).not.toContain(token);
+  expect(`${before}${stderr}`).not.toContain("::set-output");
+  return printed;
+}
 
 it.skipIf(process.platform === "win32")(
   "reports a build for the record job once Apple has processed it, then adds it to the TestFlight group",
@@ -183,34 +195,34 @@ it.skipIf(process.platform === "win32")(
       // Testers don't have this build, so the run fails and says what to do, but it is recorded.
       const refused = preflight("409");
       expect(refused.status).toBe(1);
-      expect(refused.stderr).toContain("Apple refused the build: HTTP 409: Not allowed");
-      expect(refused.stderr).toContain("Add it to the Preflight group in App Store Connect");
+      expect(muted(refused)).toContain("Apple refused the build: HTTP 409: Not allowed");
+      expect(refused.stdout).toContain("Add it to the Preflight group in App Store Connect");
       expect(refused.calls.map((call) => call.command).slice(-order.length)).toEqual(order);
       expect(refused.output).toMatch(/^built=native-runtime\n/);
 
       // Recorded, a build no tester can install would make later commits ship as updates to it.
       const rejected = preflight("204", { state: "INVALID" });
       expect(rejected.status).toBe(1);
-      expect(rejected.stderr).toContain("processing of the build ended as INVALID");
-      expect(rejected.stderr).toContain("run Preflight with build ticked");
+      expect(muted(rejected)).toContain("processing of the build ended as INVALID");
+      expect(rejected.stdout).toContain("run Preflight with build ticked");
       expect(rejected.calls.at(-1)?.command).toBe("submit");
       expect(rejected.output).toBe("");
 
-      // The runner obeys no command in what signing or the upload prints, which may quote the untrusted app, and
-      // listens again afterwards, also when signing failed.
+      // The runner obeys no command in what a step prints about the untrusted app, and listens again
+      // at the very end, also when signing or the upload failed.
       const unsigned = preflight("204", { env: { TEST_BUILD_FAILS: "1" } });
       expect(unsigned.status).toBe(4);
       expect(unsigned.calls.at(-1)?.command).toBe("build");
       expect(unsigned.output).toBe("");
-      for (const { stdout } of [run, unsigned]) {
-        expect(stdout).toMatch(
-          /^::stop-commands::([0-9a-f-]{36})\n(.*\n)*::set-output name=built::from-the-app\n(.*\n)*::\1::$/m,
-        );
+      const unsent = preflight("204", { env: { TEST_SUBMIT_FAILS: "1" } });
+      expect(unsent.status).toBe(5);
+      expect(unsent.output).toBe("");
+      for (const each of [run, unsigned, unsent]) {
+        expect(muted(each)).toContain("::set-output name=built::from-the-app");
       }
-
-      expect(run.stdout).toMatch(
-        /^::stop-commands::([0-9a-f-]{36})\n(.*\n)*::set-output name=built::from-the-upload\n(.*\n)*::\1::$/m,
-      );
+      for (const each of [run, unsent]) {
+        expect(muted(each)).toContain("::set-output name=built::from-the-upload");
+      }
 
       // Main may move while the app is built. The workflow keeps later runs waiting meanwhile, so
       // the build still ships; a re-run doesn't know what shipped since, so it ships nothing.

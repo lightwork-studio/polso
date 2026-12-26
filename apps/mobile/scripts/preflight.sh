@@ -171,13 +171,14 @@ trap 'cp "$backup" eas.json; rm -rf "$backup" "$work"' EXIT
 export EAS_LOCAL_BUILD_PLUGIN_PATH="$PWD/scripts/eas-local-build.cjs"
 export POLSO_EXPECTED_RUNTIME="$runtime"
 # The app is untrusted, and the runner obeys commands such as ::set-output in anything a step prints.
-# The signer and the upload can both quote the app, so the runner takes none from here on, until it
-# reads this token again when the script ends. One stream keeps them in order.
+# Whatever reads the app can quote it, so the runner takes none from here on, until it reads this
+# token again when the script ends. It reads the two streams apart, so everything goes to one.
 resume="$(node -p 'crypto.randomUUID()')"
 trap 'cp "$backup" eas.json; rm -rf "$backup" "$work"; printf "\n::%s::\n" "$resume"' EXIT
 echo "::stop-commands::$resume"
+exec 2>&1
 eas build --platform ios --profile preview --local --non-interactive --freeze-credentials \
-  --output "$ipa" 2>&1
+  --output "$ipa"
 key="$work/asc-api-key.p8"
 (umask 077 && printf '%s\n' "$asc_key" > "$key")
 KEY_PATH="$key" KEY_ID="$asc_key_id" ISSUER_ID="$asc_issuer_id" node -e '
@@ -192,7 +193,7 @@ KEY_PATH="$key" KEY_ID="$asc_key_id" ISSUER_ID="$asc_issuer_id" node -e '
   };
   fs.writeFileSync("eas.json", JSON.stringify(config, null, 2) + "\n");
 '
-eas submit --platform ios --profile preview --path "$ipa" --non-interactive 2>&1
+eas submit --platform ios --profile preview --path "$ipa" --non-interactive
 cp "$backup" eas.json
 testflight() {
   ASC_KEY_PATH="$key" ASC_KEY_ID="$asc_key_id" ASC_ISSUER_ID="$asc_issuer_id" \

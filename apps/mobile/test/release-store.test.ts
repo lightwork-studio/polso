@@ -69,6 +69,7 @@ if (command === "env:exec") {
   fs.copyFileSync(process.env.TEST_IPA, flag("--output"));
 } else if (command === "submit") {
   console.error("::set-output name=built::from-the-upload");
+  if (process.env.TEST_SUBMIT_FAILS) process.exit(5);
 } else if (!["update", "install"].includes(command)) process.exit(2);
 `;
 
@@ -94,6 +95,16 @@ const easFlags = JSON.stringify(
     Object.entries(easCommands).map(([name, { flags }]) => [name, Object.keys(flags)]),
   ),
 );
+
+/** What the run printed while the runner obeyed no command in it: everything after signing began. */
+function muted({ stdout, stderr }: { stdout: string; stderr: string }) {
+  const [, before, token, printed] =
+    stdout.match(/^([\s\S]*?)::stop-commands::([0-9a-f-]{36})\n([\s\S]*)\n::\2::\n$/) ?? [];
+  expect(printed, stdout).toBeDefined();
+  expect(printed).not.toContain(token);
+  expect(`${before}${stderr}`).not.toContain("::set-output");
+  return printed;
+}
 
 function setUp() {
   const work = mkdtempSync(join(tmpdir(), "polso-store-release-"));
@@ -206,21 +217,21 @@ it.skipIf(process.platform === "win32")(
       // The maintainer must be able to tell this build from any other in App Store Connect.
       expect(build.stdout).toContain("Uploaded v1.2.3 as build 42.");
 
-      // The runner obeys no command in what signing or the upload prints, which may quote the untrusted app, and
-      // listens again afterwards, also when signing failed.
+      // The runner obeys no command in what a step prints about the untrusted app, and listens again
+      // at the very end, also when signing or the upload failed.
       const unsigned = release("build", { TEST_BUILD_FAILS: "1" });
       expect(unsigned.status).toBe(4);
       expect(unsigned.calls.at(-1)?.command).toBe("build");
       expect(unsigned.output).toBe("");
-      for (const { stdout } of [build, unsigned]) {
-        expect(stdout).toMatch(
-          /^::stop-commands::([0-9a-f-]{36})\n(.*\n)*::set-output name=built::from-the-app\n(.*\n)*::\1::$/m,
-        );
+      const unsent = release("build", { TEST_SUBMIT_FAILS: "1" });
+      expect(unsent.status).toBe(5);
+      expect(unsent.output).toBe("");
+      for (const each of [build, unsigned, unsent]) {
+        expect(muted(each)).toContain("::set-output name=built::from-the-app");
       }
-
-      expect(build.stdout).toMatch(
-        /^::stop-commands::([0-9a-f-]{36})\n(.*\n)*::set-output name=built::from-the-upload\n(.*\n)*::\1::$/m,
-      );
+      for (const each of [build, unsent]) {
+        expect(muted(each)).toContain("::set-output name=built::from-the-upload");
+      }
 
       // A build that isn't the release, or couldn't take its fixes, is never uploaded.
       for (const [wrong, message] of [
@@ -230,7 +241,7 @@ it.skipIf(process.platform === "win32")(
         writeFileSync(ipa, wrong);
         const refused = release("build");
         expect(refused.status, message).toBe(1);
-        expect(refused.stderr).toContain(message);
+        expect(muted(refused)).toContain(message);
         expect(refused.calls.map((call) => call.command)).not.toContain("submit");
         expect(refused.output, message).toBe("");
       }
