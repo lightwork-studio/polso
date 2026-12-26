@@ -67,7 +67,9 @@ if (command === "env:exec") {
   console.error("::set-output name=built::from-the-app");
   if (process.env.TEST_BUILD_FAILS) process.exit(4);
   fs.copyFileSync(process.env.TEST_IPA, flag("--output"));
-} else if (!["update", "submit", "install"].includes(command)) process.exit(2);
+} else if (command === "submit") {
+  console.error("::set-output name=built::from-the-upload");
+} else if (!["update", "install"].includes(command)) process.exit(2);
 `;
 
 // Stands in for gh: answers a lookup of the build records with the deployments in TEST_RECORDS.
@@ -204,7 +206,7 @@ it.skipIf(process.platform === "win32")(
       // The maintainer must be able to tell this build from any other in App Store Connect.
       expect(build.stdout).toContain("Uploaded v1.2.3 as build 42.");
 
-      // The runner obeys no command in what signing prints, which may quote the untrusted app, and
+      // The runner obeys no command in what signing or the upload prints, which may quote the untrusted app, and
       // listens again afterwards, also when signing failed.
       const unsigned = release("build", { TEST_BUILD_FAILS: "1" });
       expect(unsigned.status).toBe(4);
@@ -215,6 +217,10 @@ it.skipIf(process.platform === "win32")(
           /^::stop-commands::([0-9a-f-]{36})\n(.*\n)*::set-output name=built::from-the-app\n(.*\n)*::\1::$/m,
         );
       }
+
+      expect(build.stdout).toMatch(
+        /^::stop-commands::([0-9a-f-]{36})\n(.*\n)*::set-output name=built::from-the-upload\n(.*\n)*::\1::$/m,
+      );
 
       // A build that isn't the release, or couldn't take its fixes, is never uploaded.
       for (const [wrong, message] of [

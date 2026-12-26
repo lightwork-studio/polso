@@ -40,7 +40,8 @@ else if (command === "build") {
   fs.copyFileSync(process.env.TEST_IPA, args[args.indexOf("--output") + 1]);
 }
 else if (command === "build:list") console.log("[]");
-else if (command !== "submit") process.exit(2);
+else if (command === "submit") console.error("::set-output name=built::from-the-upload");
+else process.exit(2);
 `;
 
 // Stands in for gh: GitHub has no build records yet.
@@ -195,7 +196,7 @@ it.skipIf(process.platform === "win32")(
       expect(rejected.calls.at(-1)?.command).toBe("submit");
       expect(rejected.output).toBe("");
 
-      // The runner obeys no command in what signing prints, which may quote the untrusted app, and
+      // The runner obeys no command in what signing or the upload prints, which may quote the untrusted app, and
       // listens again afterwards, also when signing failed.
       const unsigned = preflight("204", { env: { TEST_BUILD_FAILS: "1" } });
       expect(unsigned.status).toBe(4);
@@ -206,6 +207,10 @@ it.skipIf(process.platform === "win32")(
           /^::stop-commands::([0-9a-f-]{36})\n(.*\n)*::set-output name=built::from-the-app\n(.*\n)*::\1::$/m,
         );
       }
+
+      expect(run.stdout).toMatch(
+        /^::stop-commands::([0-9a-f-]{36})\n(.*\n)*::set-output name=built::from-the-upload\n(.*\n)*::\1::$/m,
+      );
 
       // Main may move while the app is built. The workflow keeps later runs waiting meanwhile, so
       // the build still ships; a re-run doesn't know what shipped since, so it ships nothing.
