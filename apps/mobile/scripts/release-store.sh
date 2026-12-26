@@ -224,14 +224,14 @@ trap 'cp "$backup" eas.json; rm -rf "$backup" "$work"' EXIT
 export EAS_LOCAL_BUILD_PLUGIN_PATH="$PWD/scripts/eas-local-build.cjs"
 export POLSO_EXPECTED_RUNTIME="$runtime"
 # The app is untrusted, and the runner obeys commands such as ::set-output in anything a step prints.
-# So it takes none from here on, until it reads this token again. One stream keeps them in order.
+# Whatever reads the app can quote it, so the runner takes none from here on, until it reads this
+# token again when the script ends. It reads the two streams apart, so everything goes to one.
 resume="$(node -p 'crypto.randomUUID()')"
+trap 'cp "$backup" eas.json; rm -rf "$backup" "$work"; printf "\n::%s::\n" "$resume"' EXIT
 echo "::stop-commands::$resume"
-status=0
+exec 2>&1
 eas build --platform ios --profile production --local --non-interactive --freeze-credentials \
-  --output "$ipa" 2>&1 || status=$?
-printf '\n::%s::\n' "$resume"
-if [ "$status" -ne 0 ]; then exit "$status"; fi
+  --output "$ipa"
 # Checked before the upload, since App Store Connect keeps whatever it gets.
 build_number="$(node scripts/store-build-info.mts "$ipa" "${tag#v}" "$runtime")"
 key="$work/asc-api-key.p8"

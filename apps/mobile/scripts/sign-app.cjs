@@ -8,7 +8,7 @@ const { createHash, randomUUID } = require("node:crypto");
 const fs = require("node:fs");
 const { createRequire } = require("node:module");
 const { tmpdir } = require("node:os");
-const { basename, extname, join } = require("node:path");
+const { basename, join } = require("node:path");
 
 const fromEas = createRequire(require.resolve("eas-cli/package.json", { paths: [__dirname] }));
 const { parseBinaryPlistBuffer } = fromEas("./build/utils/plist");
@@ -81,10 +81,9 @@ function checkedApp(folder, { bundleId, version, channel, runtime }) {
     throw new Error(`The build should be one app and its Symbols, not: ${names.join(", ")}`);
   }
   const app = join(folder, name);
-  // Each of these needs a signature and a provisioning profile of its own.
-  const extra = files.find(
-    ({ path }) => path !== app && /^\.(app|appex|xpc)$/.test(extname(path).toLowerCase()),
-  );
+  // Each of these needs a signature and a provisioning profile of its own. Not by extname, which finds
+  // none in a folder named just ".app".
+  const extra = files.find(({ path }) => path !== app && /\.(app|appex|xpc)$/i.test(path));
   if (extra) throw new Error(`The build holds another program: ${extra.path}`);
 
   const info = readPlist(join(app, "Info.plist"));
