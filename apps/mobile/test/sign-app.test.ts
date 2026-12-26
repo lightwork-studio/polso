@@ -265,6 +265,7 @@ it.skipIf(process.platform === "win32")(
       [edit("EXUpdates.bundle/fingerprint", "native", "other"), "runtime version is other-runtime"],
       // It would ship without a profile of its own, or with rights nobody looked at.
       [add("Polso.app/PlugIns/Share.appex/Info.plist"), "another program", "Polso.app/PlugIns"],
+      [add("Polso.app/.app/Info.plist"), "another program", "Polso.app/.app"],
       [add("Other.app/Info.plist"), "one app and its Symbols", "Other.app"],
       [add("run-me.sh"), "one app and its Symbols", "run-me.sh"],
       // Packed, it would carry a file of the job that holds the credentials.
