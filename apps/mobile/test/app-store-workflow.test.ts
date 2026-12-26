@@ -80,6 +80,9 @@ it("builds the app in a job that holds nothing to steal", () => {
 });
 
 it("hands the release credentials only to the steps that check or use them", () => {
+  // The native build, here and in CI, runs on main and so can write main's caches. A job that restored
+  // one would run what it left there, next to the credentials.
+  expect(workflow).not.toMatch(/^\s*(- )?(cache|package-manager-cache):|actions\/cache/m);
   const all = jobs(workflow);
   const holders = Object.entries(all).flatMap(([name, job]) =>
     steps(job)

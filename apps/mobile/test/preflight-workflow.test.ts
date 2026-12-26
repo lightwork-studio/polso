@@ -38,6 +38,7 @@ it("builds the app in a job that holds nothing to steal", () => {
   // this whole run, and not when publish alone is re-run.
   const queue = workflow.match(/^concurrency:\n((?: {2}.+\n)+)/m)?.[1];
   expect(queue).toContain("'preflight' ||");
+  expect(queue).toContain("github.ref == 'refs/heads/main' &&");
   expect(queue).toMatch(/^ {2}queue: max$/m);
   expect(workflow.match(/concurrency:/g)).toHaveLength(1);
   // Everything that decide runs for waits in it.
@@ -53,6 +54,9 @@ it("builds the app in a job that holds nothing to steal", () => {
 });
 
 it("hands the release credentials only to the steps that check or use them", () => {
+  // The native build, here and in CI, runs on main and so can write main's caches. A job that restored
+  // one would run what it left there, next to the credentials.
+  expect(workflow).not.toMatch(/^\s*(- )?(cache|package-manager-cache):|actions\/cache/m);
   // Steps are list items under `steps:`, six spaces in.
   const steps = workflow.split(/\n(?= {6}- )/);
   const holders = steps.filter((step) => /secrets\s*\./i.test(step));
