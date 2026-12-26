@@ -48,6 +48,7 @@ jobs:
           pnpm exec expo prebuild --platform ios --no-install
           cd ios
           pod install
+          bash ../scripts/check-pods.sh .
           xcodebuild -workspace PolsoDev.xcworkspace -scheme PolsoDev -configuration Debug \
             -destination 'generic/platform=iOS Simulator' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
 

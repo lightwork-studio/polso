@@ -28,7 +28,8 @@
           "NSHealthUpdateUsageDescription": "Polso never writes to Health. It only reads the data you choose.",
           "background": true
         }
-      ]
+      ],
+      "./plugins/pinned-pods.js"
     ],
     "experiments": {
       "typedRoutes": false

@@ -60,6 +60,7 @@ plutil -replace EXUpdatesRequestHeaders -json "{\"expo-channel-name\":\"$channel
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 (cd ios && LANG=en_US.UTF-8 pod install)
+bash scripts/check-pods.sh ios
 workspace="$(echo ios/*.xcworkspace)"
 EXPO_UPDATES_FINGERPRINT_OVERRIDE="$runtime" EXPO_UPDATES_WORKFLOW_OVERRIDE=managed \
   xcodebuild -workspace "$workspace" -scheme "$(basename "$workspace" .xcworkspace)" \

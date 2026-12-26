@@ -111,6 +111,13 @@ Enterprise plans, and Polso uses the Free plan.
   `certs/provisioning-profiles.json`. After renewing a profile (they last a year), commit the
   SHA-256 of the file Apple issued (`shasum -a 256 <file>`) there, not one read from EAS or from
   the log of a refused build.
+- **Pods:** a native module may ask for a pod without an exact version. `pod install` would take the
+  newest release of it from CocoaPods' public repository, so `plugins/pinned-pods.js` pins each to
+  the commit of a release, and `scripts/check-pods.sh` stops a build with one that has no pin, or
+  with a Swift package that a pod asks for. When a dependency update brings such a pod or needs a
+  newer release, look through that release, then pin its commit: the `^{}` line of `git ls-remote
+  <repository> '<tag>*'`, or the tag's own line if it has none. Changing a pin changes the runtime
+  version, like any native change.
 
 **If the token leaks:**
 
