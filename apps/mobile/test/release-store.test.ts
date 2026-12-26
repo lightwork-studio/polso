@@ -64,7 +64,7 @@ if (command === "env:exec") {
   const live = process.env.TEST_LIVE_COMMIT || null;
   console.log(JSON.stringify([{ group: "group-1", runtimeVersion: "native-runtime", gitCommitHash: live }]));
 } else if (command === "build") {
-  console.log("::set-output name=built::from-the-app");
+  console.error("::set-output name=built::from-the-app");
   if (process.env.TEST_BUILD_FAILS) process.exit(4);
   fs.copyFileSync(process.env.TEST_IPA, flag("--output"));
 } else if (!["update", "submit", "install"].includes(command)) process.exit(2);

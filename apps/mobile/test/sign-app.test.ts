@@ -71,14 +71,20 @@ if (args[0] === "find-identity") console.log('  1) ' + setup.identity + ' "iPhon
 if (args[0] === setup.fails) process.exit(3);`,
   codesign: `
 const target = args.at(-1);
-if (args.includes("--verify")) process.exit(0);
+if (args.includes("--verify")) process.exit(setup.fails === "--verify" ? 3 : 0);
 if (args.includes("--entitlements")) call.entitlements = fs.readFileSync(args[args.indexOf("--entitlements") + 1], "utf8");
 if (fs.statSync(target).isDirectory()) {
   fs.mkdirSync(target + "/_CodeSignature", { recursive: true });
   fs.writeFileSync(target + "/_CodeSignature/CodeResources", "");
 }`,
   plutil: `
-if (args[0] === "-convert") process.exit(0);
+if (args[0] === "-convert") {
+  // Reads a key given twice the other way round than eas-cli's parser.
+  if (setup.applesBundleId && args[2].endsWith("Info.plist")) {
+    fs.writeFileSync(args[2], fs.readFileSync(args[2], "utf8").replaceAll(setup.bundleId, setup.applesBundleId));
+  }
+  process.exit(0);
+}
 if (args[0] !== "-replace" || args[2] !== "-string") process.exit(2);
 const [key, value, file] = [args[1], args[3], args[4]];
 const text = fs.readFileSync(file, "utf8");
@@ -117,7 +123,9 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(work, { recursive: true, force: true }));
 
-function sign(setup: { identity?: string; fails?: string; buildNumber?: string } = {}) {
+function sign(
+  setup: { identity?: string; fails?: string; buildNumber?: string; applesBundleId?: string } = {},
+) {
   const bin = join(work, "bin");
   const calls = join(work, "calls.jsonl");
   rmSync(calls, { force: true });
@@ -128,7 +136,7 @@ function sign(setup: { identity?: string; fails?: string; buildNumber?: string }
       `#!${process.execPath}
 const fs = require("node:fs");
 const args = process.argv.slice(2);
-const setup = ${JSON.stringify({ identity, ...setup })};
+const setup = ${JSON.stringify({ identity, bundleId: BUNDLE_ID, ...setup })};
 const call = { command: ${JSON.stringify(name)}, args, env: Object.keys(process.env) };
 process.on("exit", () => fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(call) + "\\n"));
 ${body}`,
@@ -221,6 +229,12 @@ it.skipIf(process.platform === "win32")(
     expect(plist.parse(signatures.at(-1).entitlements)).toEqual(
       entitlementsFor(health, allowed, BUNDLE_ID),
     );
+    // The finished app is checked, also for a certificate that chains to Apple.
+    const checks = run.calls.filter(({ args }) => args[0] === "--verify");
+    expect(checks.map(({ args }) => args.slice(1, -1))).toEqual([
+      ["--deep", "--strict", "-R=anchor apple generic"],
+    ]);
+    expect(checks[0].args.at(-1)).toMatch(/\/Payload\/Polso\.app$/);
     // No tool gets the job's credentials, and the runner's keychains are searched as before.
     for (const { command, env } of run.calls) expect(env, command).not.toContain("EXPO_TOKEN");
     const searches = run.calls.filter(
@@ -275,6 +289,10 @@ it.skipIf(process.platform === "win32")(
       if (undo) rmSync(join(work, "build", undo), { recursive: true });
     }
     expect(sign({ buildNumber: "" }).stderr).toContain("Not a build number");
+    // What counts is what Apple's own parser reads.
+    const ambiguous = sign({ applesBundleId: "app.polso.other" });
+    expect(ambiguous.stderr).toContain("bundle ID is app.polso.other");
+    expect(ambiguous.calls.map(({ command }) => command)).not.toContain("security");
     // Crash reports would name no functions, which nobody would notice until the first crash.
     rmSync(join(work, "build", "Symbols", "A.symbols"));
     expect(sign().stderr).toContain("The build has no crash symbols");
@@ -289,6 +307,12 @@ it.skipIf(process.platform === "win32")(
     expect(other.stderr).toContain("names another signing certificate");
     expect(other.calls.map(({ command }) => command)).not.toContain("codesign");
     expect(other.calls.at(-1).args[0]).toBe("delete-keychain");
+
+    // An app that Apple would refuse is never handed on to the upload.
+    const unverified = sign({ fails: "--verify" });
+    expect(unverified.status).toBe(1);
+    expect(unverified.stderr).toContain("codesign --verify failed (3)");
+    expect(existsSync(unverified.ipa)).toBe(false);
 
     // The logs of a public repository are public.
     const failed = sign({ fails: "import" });

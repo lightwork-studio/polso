@@ -19,9 +19,15 @@ on:
 permissions:
   contents: read
 # One run at a time, from its decision to its build record, and in commit order. So nothing newer
-# ships while a build is made, and the next run finds that build. Queued runs are kept.
+# ships while a build is made, and the next run finds that build. Queued runs are kept, so runs that
+# decide will skip, such as those for a fork's CI, stay out of the queue.
 concurrency:
-  group: preflight
+  group: >-
+    ${{ (github.event_name == 'workflow_dispatch' ||
+    (github.event.workflow_run.conclusion == 'success' &&
+    github.event.workflow_run.event == 'push' &&
+    github.event.workflow_run.head_repository.full_name == github.repository)) &&
+    'preflight' || format('preflight-skipped-{0}', github.run_id) }}
   queue: max
 
 jobs:
@@ -48,6 +54,7 @@ jobs:
       build: ${{ steps.deploy.outputs.build }}
       runtime: ${{ steps.deploy.outputs.runtime }}
       sha: ${{ steps.target.outputs.sha }}
+      attempt: ${{ github.run_attempt }}
     steps:
       - name: Check the switch
         id: enabled
@@ -196,9 +203,9 @@ jobs:
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
           PREFLIGHT_SHA: ${{ needs.decide.outputs.sha }}
-          # Main may move while the app is built, and that build still ships. A re-run doesn't hold
-          # the queue since the decision, so a newer revision may have shipped before it.
-          PREFLIGHT_DECIDED: ${{ github.run_attempt == 1 }}
+          # Main may move while the app is built, and that build still ships. If only this job is
+          # re-run, the queue wasn't held since the decision, and a newer revision may have shipped.
+          PREFLIGHT_DECIDED: ${{ needs.decide.outputs.attempt == github.run_attempt }}
           FORCE_BUILD: ${{ inputs.build == true }}
           POLSO_UNSIGNED_APP: ${{ runner.temp }}/unsigned/app.tar
           POLSO_DECIDED_RUNTIME: ${{ needs.decide.outputs.runtime }}

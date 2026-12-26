@@ -35,13 +35,21 @@ it("builds the app in a job that holds nothing to steal", () => {
   }
   expect(all.publish).toMatch(/needs: \[decide, build\]$/m);
   // publish ships that commit even if main moved, which is safe only while later runs wait for
-  // this whole run, and not in a re-run.
-  expect(workflow).toMatch(/^concurrency:\n {2}group: preflight\n {2}queue: max\n/m);
+  // this whole run, and not when publish alone is re-run.
+  const queue = workflow.match(/^concurrency:\n((?: {2}.+\n)+)/m)?.[1];
+  expect(queue).toContain("'preflight' ||");
+  expect(queue).toMatch(/^ {2}queue: max$/m);
   expect(workflow.match(/concurrency:/g)).toHaveLength(1);
+  // Everything that decide runs for waits in it.
+  const conditions = (text = "") => text.match(/github\.event\S* == [\w.']+/g) ?? [];
+  const runsFor = conditions(all.decide).filter((condition) => !condition.includes("head_branch"));
+  expect(runsFor).toHaveLength(4);
+  expect(conditions(queue)).toEqual(runsFor);
   expect(workflow.match(/PREFLIGHT_DECIDED: .*/g)).toEqual([
-    "PREFLIGHT_DECIDED: ${{ github.run_attempt == 1 }}",
+    "PREFLIGHT_DECIDED: ${{ needs.decide.outputs.attempt == github.run_attempt }}",
   ]);
   expect(all.publish).toContain("PREFLIGHT_DECIDED:");
+  expect(all.decide).toContain("attempt: ${{ github.run_attempt }}");
 });
 
 it("hands the release credentials only to the steps that check or use them", () => {

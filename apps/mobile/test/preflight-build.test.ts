@@ -35,7 +35,7 @@ if (command === "submit") call.submit = JSON.parse(fs.readFileSync("eas.json", "
 fs.appendFileSync(process.env.TEST_CALLS, JSON.stringify(call) + "\\n");
 if (command === "env:exec") console.log(JSON.stringify({ runtimeVersion: "native-runtime" }));
 else if (command === "build") {
-  console.log("::set-output name=built::from-the-app");
+  console.error("::set-output name=built::from-the-app");
   if (process.env.TEST_BUILD_FAILS) process.exit(4);
   fs.copyFileSync(process.env.TEST_IPA, args[args.indexOf("--output") + 1]);
 }

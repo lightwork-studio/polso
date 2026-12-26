@@ -53,7 +53,7 @@ reachable. Polso Preview runs on its own: the **Preflight** workflow ships every
   while processing it is not recorded. Run the workflow with **build** ticked for another one.
 - Only the tip of `main` ships. If the newest commit fails CI, nothing ships until a later one
   passes. Runs wait for each other, so a build still ships when `main` moves while it is made, and
-  the next run finds it. Re-running an old run ships nothing.
+  the next run finds it. Re-running an old run's jobs ships nothing.
 
 It runs only in `lightwork-studio/polso`, only for CI runs of pushes to `main`, and only while
 `POLSO_PREFLIGHT_ENABLED` is `true` in the `polso-preflight` environment, which holds the

@@ -18,7 +18,7 @@ const pinned = require("../certs/provisioning-profiles.json");
 const { signApp } = require("./sign-app.cjs");
 
 function refuse(reason) {
-  // The reason may quote the app. Kept on one line, it can't pass for output of anything else.
+  // The reason may quote the app, so it stays on one line and can't fake another line of the log.
   console.error(`Refusing to sign: ${reason.replace(/[^\x20-\x7e]/g, "?")}`);
   process.exit(1);
 }

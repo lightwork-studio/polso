@@ -47,10 +47,12 @@ if [ -n "${PREFLIGHT_SHA:-}" ]; then
     echo "The checkout is $(git rev-parse HEAD), not $PREFLIGHT_SHA." >&2
     exit 1
   fi
-  tip="$(git ls-remote origin refs/heads/main | cut -f1)"
-  if [ "$tip" != "$PREFLIGHT_SHA" ] && [ "${PREFLIGHT_DECIDED:-false}" != true ]; then
-    echo "::notice::$PREFLIGHT_SHA is no longer the tip of main ($tip). Nothing ships."
-    exit 0
+  if [ "${PREFLIGHT_DECIDED:-false}" != true ]; then
+    tip="$(git ls-remote origin refs/heads/main | cut -f1)"
+    if [ "$tip" != "$PREFLIGHT_SHA" ]; then
+      echo "::notice::$PREFLIGHT_SHA is no longer the tip of main ($tip). Nothing ships."
+      exit 0
+    fi
   fi
 fi
 
@@ -169,13 +171,13 @@ trap 'cp "$backup" eas.json; rm -rf "$backup" "$work"' EXIT
 export EAS_LOCAL_BUILD_PLUGIN_PATH="$PWD/scripts/eas-local-build.cjs"
 export POLSO_EXPECTED_RUNTIME="$runtime"
 # The app is untrusted, and the runner obeys commands such as ::set-output in anything a step prints.
-# So it takes none from here on, until it reads this token again.
+# So it takes none from here on, until it reads this token again. One stream keeps them in order.
 resume="$(node -p 'crypto.randomUUID()')"
 echo "::stop-commands::$resume"
 status=0
 eas build --platform ios --profile preview --local --non-interactive --freeze-credentials \
-  --output "$ipa" || status=$?
-echo "::$resume::"
+  --output "$ipa" 2>&1 || status=$?
+printf '\n::%s::\n' "$resume"
 if [ "$status" -ne 0 ]; then exit "$status"; fi
 key="$work/asc-api-key.p8"
 (umask 077 && printf '%s\n' "$asc_key" > "$key")
