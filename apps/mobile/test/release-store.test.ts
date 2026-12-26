@@ -45,7 +45,7 @@ for (const arg of rest) {
   if (command === "install" || !arg.startsWith("--")) continue;
   if (!known?.includes(arg.slice(2))) { console.error("Nonexistent flag: " + arg); process.exit(2); }
 }
-const call = { command, args: rest, embedded: process.env.EAS_UPDATE_UPLOAD_EMBEDDED_BUNDLE, doctorOff: process.env.EAS_BUILD_DISABLE_EXPO_DOCTOR_STEP, plugin: process.env.EAS_LOCAL_BUILD_PLUGIN_PATH, secrets, variant: process.env.POLSO_APP_VARIANT,
+const call = { command, args: rest, unsigned: process.env.POLSO_UNSIGNED_APP, expected: process.env.POLSO_EXPECTED_RUNTIME, plugin: process.env.EAS_LOCAL_BUILD_PLUGIN_PATH, secrets, variant: process.env.POLSO_APP_VARIANT,
   version: process.env.POLSO_STORE_VERSION, cwd: process.cwd() };
 if (command === "submit") call.submit = JSON.parse(fs.readFileSync("eas.json", "utf8")).submit.production.ios;
 if (command === "submit") call.ascKey = fs.readFileSync(call.submit.ascApiKeyPath, "utf8");
@@ -64,6 +64,8 @@ if (command === "env:exec") {
   const live = process.env.TEST_LIVE_COMMIT || null;
   console.log(JSON.stringify([{ group: "group-1", runtimeVersion: "native-runtime", gitCommitHash: live }]));
 } else if (command === "build") {
+  console.error("::set-output name=built::from-the-app");
+  if (process.env.TEST_BUILD_FAILS) process.exit(4);
   fs.copyFileSync(process.env.TEST_IPA, flag("--output"));
 } else if (!["update", "submit", "install"].includes(command)) process.exit(2);
 `;
@@ -150,6 +152,7 @@ function setUp() {
           GITHUB_REPOSITORY: "owner/polso",
           GITHUB_OUTPUT: output,
           POLSO_APPROVED_STORE_TAG: "v1.2.3",
+          POLSO_UNSIGNED_APP: "/build/app.tar",
           POLSO_STORE_TAG_COMMIT: git("rev-parse", "v1.2.3"),
           TEST_CALLS: calls,
           TEST_RECORDS: "[]",
@@ -187,9 +190,9 @@ it.skipIf(process.platform === "win32")(
         expect.arrayContaining(["--profile", "production", "--local", "--freeze-credentials"]),
       );
       expect(store).toMatchObject({ variant: "production", version: "1.2.3" });
-      // Otherwise the build fetches an unpinned eas-cli and expo-doctor and runs them with the Expo token.
-      expect(store).toMatchObject({ embedded: "0", doctorOff: "1" });
-      // The build runs the pinned plugin, after the check of the provisioning profile.
+      // In place of a build, eas-cli runs the script that signs the other job's app, and only if
+      // that app has the runtime version resolved here.
+      expect(store).toMatchObject({ unsigned: "/build/app.tar", expected: "native-runtime" });
       expect(store.plugin).toBe(join(store.cwd, "scripts", "eas-local-build.cjs"));
       // The App Store key reaches only the upload, as a file named in eas.json for this run.
       expect(submit.submit).toMatchObject({ ascAppId: "6847780291", ascApiKeyId: "ASCKEYID01" });
@@ -200,6 +203,18 @@ it.skipIf(process.platform === "win32")(
 
       // The maintainer must be able to tell this build from any other in App Store Connect.
       expect(build.stdout).toContain("Uploaded v1.2.3 as build 42.");
+
+      // The runner obeys no command in what signing prints, which may quote the untrusted app, and
+      // listens again afterwards, also when signing failed.
+      const unsigned = release("build", { TEST_BUILD_FAILS: "1" });
+      expect(unsigned.status).toBe(4);
+      expect(unsigned.calls.at(-1)?.command).toBe("build");
+      expect(unsigned.output).toBe("");
+      for (const { stdout } of [build, unsigned]) {
+        expect(stdout).toMatch(
+          /^::stop-commands::([0-9a-f-]{36})\n(.*\n)*::set-output name=built::from-the-app\n(.*\n)*::\1::$/m,
+        );
+      }
 
       // A build that isn't the release, or couldn't take its fixes, is never uploaded.
       for (const [wrong, message] of [
@@ -227,6 +242,7 @@ it.skipIf(process.platform === "win32")(
       for (const [env, message] of [
         [{ CI: undefined }, "App Store builds run from the App Store workflow only."],
         [{ ASC_API_KEY_P8: undefined }, "A build needs ASC_API_KEY_P8"],
+        [{ POLSO_UNSIGNED_APP: undefined }, "A build needs POLSO_UNSIGNED_APP"],
         [{ POLSO_STORE_TAG_COMMIT: "0".repeat(40) }, "moved after the workflow verified it"],
         // Its record would be lost, and no fix for it could ship.
         [{ GITHUB_OUTPUT: undefined }, "A build is recorded through GITHUB_OUTPUT"],

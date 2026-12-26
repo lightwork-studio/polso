@@ -1,9 +1,10 @@
 name: Preflight
 # Ships each checked revision of main to Polso Preview's internal TestFlight group: an
 # over-the-air update when a build for its runtime exists, otherwise a new build on macOS
-# (apps/mobile/scripts/preflight.sh). Runs only in lightwork-studio/polso, only after CI passed
-# on a push to main, and only while POLSO_PREFLIGHT_ENABLED is true in the polso-preflight
-# environment, which holds the release credentials and admits main alone.
+# (apps/mobile/scripts/preflight.sh). The job that builds the app holds no credentials; another one
+# signs and submits it. Runs only in lightwork-studio/polso, only after CI passed on a push to main,
+# and only while POLSO_PREFLIGHT_ENABLED is true in the polso-preflight environment, which holds the
+# release credentials and admits main alone.
 on:
   workflow_run:
     workflows: [CI]
@@ -17,6 +18,18 @@ on:
         default: false
 permissions:
   contents: read
+# One run at a time, from its decision to its build record, and in commit order. So nothing newer
+# ships while a build is made, and the next run finds that build. Queued runs are kept, so runs that
+# decide will skip, such as those for a fork's CI, stay out of the queue.
+concurrency:
+  group: >-
+    ${{ github.ref == 'refs/heads/main' &&
+    (github.event_name == 'workflow_dispatch' ||
+    (github.event.workflow_run.conclusion == 'success' &&
+    github.event.workflow_run.event == 'push' &&
+    github.event.workflow_run.head_repository.full_name == github.repository)) &&
+    'preflight' || format('preflight-skipped-{0}', github.run_id) }}
+  queue: max
 
 jobs:
   # Publishes an update, or says that the native layer needs a new build, which build makes.
@@ -42,10 +55,7 @@ jobs:
       build: ${{ steps.deploy.outputs.build }}
       runtime: ${{ steps.deploy.outputs.runtime }}
       sha: ${{ steps.target.outputs.sha }}
-    # Updates must go out in commit order; keep queued runs so none evicts a newer revision.
-    concurrency:
-      group: preflight
-      queue: max
+      attempt: ${{ github.run_attempt }}
     steps:
       - name: Check the switch
         id: enabled
@@ -119,26 +129,53 @@ jobs:
           FORCE_BUILD: ${{ inputs.build == true }}
         run: ./scripts/preflight.sh
 
-  # Builds on a GitHub macOS runner, free for public repositories, instead of EAS's build servers,
-  # then submits to TestFlight. The script decides again, so a build that finished while this one
-  # waited makes it publish an update instead.
+  # Builds the app, unsigned, on a GitHub macOS runner, free for public repositories, instead of
+  # EAS's build servers. The native build runs code from outside the lockfile, such as CocoaPods'
+  # pods, so this job must never get an environment, a secret or a token that can write.
   build:
     needs: decide
     if: needs.decide.outputs.build == 'true'
-    environment: polso-preflight
     # Xcode 27 (iOS 27 SDK) only comes on this image. App Store Connect requires it from April 2027.
     runs-on: xcode-27
-    timeout-minutes: 120
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.decide.outputs.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+      - name: Build the unsigned app
+        working-directory: apps/mobile
+        run: ./scripts/build-app.sh preview "$RUNNER_TEMP/app.tar"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: unsigned-app
+          path: ${{ runner.temp }}/app.tar
+          if-no-files-found: error
+          # A re-run of this job replaces its own.
+          overwrite: true
+          retention-days: 3
+
+  # Signs that app and submits it to TestFlight. Never runs pod install or the native build. The
+  # script decides again, so a build that landed meanwhile makes it publish an update instead.
+  publish:
+    needs: [decide, build]
+    environment: polso-preflight
+    # Signing needs macOS, but no particular Xcode.
+    runs-on: macos-26
+    timeout-minutes: 60
     permissions:
       contents: read
       deployments: read
     outputs:
-      built: ${{ steps.build.outputs.built }}
-      processed: ${{ steps.build.outputs.processed }}
-    # One group with decide: both can publish updates, which must go out in commit order.
-    concurrency:
-      group: preflight
-      queue: max
+      built: ${{ steps.publish.outputs.built }}
+      processed: ${{ steps.publish.outputs.processed }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -150,8 +187,12 @@ jobs:
         with:
           node-version-file: .node-version
       - run: pnpm install --frozen-lockfile
-      - name: Build and submit to TestFlight, or publish an update
-        id: build
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: unsigned-app
+          path: ${{ runner.temp }}/unsigned
+      - name: Sign and submit to TestFlight, or publish an update
+        id: publish
         working-directory: apps/mobile
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
@@ -163,11 +204,14 @@ jobs:
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
           PREFLIGHT_SHA: ${{ needs.decide.outputs.sha }}
+          # Main may move while the app is built, and that build still ships. If only this job is
+          # re-run, the queue wasn't held since the decision, and a newer revision may have shipped.
+          PREFLIGHT_DECIDED: ${{ needs.decide.outputs.attempt == github.run_attempt }}
           FORCE_BUILD: ${{ inputs.build == true }}
-          POLSO_BUILD_HERE: "true"
+          POLSO_UNSIGNED_APP: ${{ runner.temp }}/unsigned/app.tar
           POLSO_DECIDED_RUNTIME: ${{ needs.decide.outputs.runtime }}
           ENABLED: ${{ vars.POLSO_PREFLIGHT_ENABLED }}
-        # Switching preflight off stops a build that was still waiting for a runner.
+        # Switching preflight off also stops a build made meanwhile.
         run: |
           if [ "$ENABLED" != true ]; then
             echo "::notice::POLSO_PREFLIGHT_ENABLED is not true. Nothing ships."
@@ -176,13 +220,13 @@ jobs:
           ./scripts/preflight.sh
 
   # Records the build Apple just processed, so later pushes with its runtime ship as updates. It is
-  # a job of its own because build runs dependency code, which must not get a token that can write.
+  # a job of its own because publish runs dependency code, which must not get a token that can write.
   # It runs even when adding the build to the TestFlight group failed: testers can still get that
   # build by hand, and it mustn't be built again. If it fails, re-run it alone: without the record,
   # the next push builds again.
   record:
-    needs: [decide, build]
-    if: ${{ !cancelled() && needs.build.outputs.built != '' }}
+    needs: [decide, publish]
+    if: ${{ !cancelled() && needs.publish.outputs.built != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -191,8 +235,8 @@ jobs:
       - name: Record the build's runtime
         env:
           GH_TOKEN: ${{ github.token }}
-          RUNTIME: ${{ needs.build.outputs.built }}
-          PROCESSED: ${{ needs.build.outputs.processed }}
+          RUNTIME: ${{ needs.publish.outputs.built }}
+          PROCESSED: ${{ needs.publish.outputs.processed }}
           SHA: ${{ needs.decide.outputs.sha }}
         run: |
           if [[ ! "$RUNTIME" =~ ^[0-9a-f]{40}$ ]] || [[ ! "$SHA" =~ ^[0-9a-f]{40}$ ]] ||

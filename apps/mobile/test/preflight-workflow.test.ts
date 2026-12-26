@@ -6,7 +6,57 @@ const workflow = readFileSync(
   "utf8",
 );
 
+/** The workflow's jobs by name: the text under `jobs:`, split at two-space keys. */
+const all: Record<string, string> = Object.fromEntries(
+  workflow
+    .slice(workflow.indexOf("\njobs:\n"))
+    .split(/\n(?= {2}[\w-]+:\n)/)
+    .slice(1)
+    .map((job) => [job.trim().split(":")[0], job]),
+);
+
+it("builds the app in a job that holds nothing to steal", () => {
+  const build = all.build ?? "";
+  // The native build runs whatever CocoaPods fetched. An environment, a secret, a write permission
+  // or a token left by checkout would hand it something to steal.
+  expect(build).toContain('./scripts/build-app.sh preview "$RUNNER_TEMP/app.tar"');
+  expect(build).not.toMatch(/environment:|secrets\b|github\.token|GITHUB_TOKEN|cache:/i);
+  expect(build).toMatch(/^ {4}permissions:\n {6}contents: read\n {4}\S/m);
+  expect(build).toContain("persist-credentials: false");
+  // Every other job stays away from the native build, and only publish gets the app.
+  for (const [name, job] of Object.entries(all)) {
+    if (name === "build") continue;
+    expect(job, name).not.toMatch(/build-app|pod install|xcodebuild|prebuild/);
+    expect(job.includes("download-artifact"), name).toBe(name === "publish");
+  }
+  // Both jobs take the commit decide picked.
+  for (const name of ["build", "publish"]) {
+    expect(all[name], name).toContain("ref: ${{ needs.decide.outputs.sha }}");
+  }
+  expect(all.publish).toMatch(/needs: \[decide, build\]$/m);
+  // publish ships that commit even if main moved, which is safe only while later runs wait for
+  // this whole run, and not when publish alone is re-run.
+  const queue = workflow.match(/^concurrency:\n((?: {2}.+\n)+)/m)?.[1];
+  expect(queue).toContain("'preflight' ||");
+  expect(queue).toContain("github.ref == 'refs/heads/main' &&");
+  expect(queue).toMatch(/^ {2}queue: max$/m);
+  expect(workflow.match(/concurrency:/g)).toHaveLength(1);
+  // Everything that decide runs for waits in it.
+  const conditions = (text = "") => text.match(/github\.event\S* == [\w.']+/g) ?? [];
+  const runsFor = conditions(all.decide).filter((condition) => !condition.includes("head_branch"));
+  expect(runsFor).toHaveLength(4);
+  expect(conditions(queue)).toEqual(runsFor);
+  expect(workflow.match(/PREFLIGHT_DECIDED: .*/g)).toEqual([
+    "PREFLIGHT_DECIDED: ${{ needs.decide.outputs.attempt == github.run_attempt }}",
+  ]);
+  expect(all.publish).toContain("PREFLIGHT_DECIDED:");
+  expect(all.decide).toContain("attempt: ${{ github.run_attempt }}");
+});
+
 it("hands the release credentials only to the steps that check or use them", () => {
+  // The native build, here and in CI, runs on main and so can write main's caches. A job that restored
+  // one would run what it left there, next to the credentials.
+  expect(workflow).not.toMatch(/^\s*(- )?(cache|package-manager-cache):|actions\/cache/m);
   // Steps are list items under `steps:`, six spaces in.
   const steps = workflow.split(/\n(?= {6}- )/);
   const holders = steps.filter((step) => /secrets\s*\./i.test(step));
@@ -24,32 +74,25 @@ it("hands the release credentials only to the steps that check or use them", () 
 });
 
 it("lets only the record job write build records, and it runs no code from the repository", () => {
-  const jobs: Record<string, string> = Object.fromEntries(
-    workflow
-      .slice(workflow.indexOf("\njobs:\n"))
-      .split(/\n(?= {2}[\w-]+:\n)/)
-      .slice(1)
-      .map((job) => [job.trim().split(":")[0], job]),
-  );
-  expect(Object.keys(jobs)).toEqual(["decide", "build", "record"]);
+  expect(Object.keys(all)).toEqual(["decide", "build", "publish", "record"]);
   // Each job names every permission it gets; only record may write, and only deployments.
   const permissions = (job = "") => job.match(/^ {4}permissions:\n((?: {6}.+\n)+)/m)?.[1];
-  expect(permissions(jobs.decide)).toBe(
+  expect(permissions(all.decide)).toBe(
     "      actions: read\n      contents: read\n      deployments: read\n",
   );
-  expect(permissions(jobs.build)).toBe("      contents: read\n      deployments: read\n");
-  expect(permissions(jobs.record)).toBe("      deployments: write\n");
+  expect(permissions(all.publish)).toBe("      contents: read\n      deployments: read\n");
+  expect(permissions(all.record)).toBe("      deployments: write\n");
   expect(workflow).toMatch(/^permissions:\n {2}contents: read\n(?! )/m);
-  const record = jobs.record ?? "";
+  const record = all.record ?? "";
   // No environment, secrets, checkout or action: only the check of its input and the gh call,
   // which takes its input from env, never from an expression pasted into the script.
   expect(record).not.toMatch(/environment:|secrets\.|uses:|checkout|\.\/scripts\//i);
   expect(record.slice(record.indexOf("run: |"))).not.toContain("${{");
   // Also after a failed addition to the TestFlight group: that build mustn't be made again.
-  expect(record).toContain("if: ${{ !cancelled() && needs.build.outputs.built != '' }}");
+  expect(record).toContain("if: ${{ !cancelled() && needs.publish.outputs.built != '' }}");
   expect(record).toContain("-f environment=polso-preflight -f task=ios-build");
   // Under the commit decide picked, the one that was built.
   expect(record).toContain("SHA: ${{ needs.decide.outputs.sha }}");
   expect(record).toContain('-f ref="$SHA"');
-  expect(jobs.build).toContain("built: ${{ steps.build.outputs.built }}");
+  expect(all.publish).toContain("built: ${{ steps.publish.outputs.built }}");
 });

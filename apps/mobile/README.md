@@ -41,8 +41,8 @@ reachable. Polso Preview runs on its own: the **Preflight** workflow ships every
   native layer), the workflow publishes the JavaScript as an update on the `preflight` channel,
   and installed builds pick it up on their next launches.
 - When the native layer changed, or the newest build is more than 80 days old (TestFlight builds
-  expire after 90), it builds the app on a GitHub macOS runner and submits it to TestFlight. Run
-  the workflow by hand with **build** ticked to force a new build.
+  expire after 90), it makes a new build on GitHub macOS runners and submits it to TestFlight
+  (see Building and signing). Run the workflow by hand with **build** ticked to force a new build.
 - Once Apple has processed a new build, the workflow's `record` job records it as a GitHub
   deployment to `polso-preflight`, with its runtime version and when Apple processed it, and later
   runs look builds up there. If that job fails, re-run it alone; without the record, the next push
@@ -52,7 +52,8 @@ reachable. Polso Preview runs on its own: the **Preflight** workflow ships every
   to the group by hand in App Store Connect; a new build isn't needed. A build that Apple rejects
   while processing it is not recorded. Run the workflow with **build** ticked for another one.
 - Only the tip of `main` ships. If the newest commit fails CI, nothing ships until a later one
-  passes.
+  passes. Runs wait for each other, so a build still ships when `main` moves while it is made, and
+  the next run finds it. Re-running an old run's jobs ships nothing.
 
 It runs only in `lightwork-studio/polso`, only for CI runs of pushes to `main`, and only while
 `POLSO_PREFLIGHT_ENABLED` is `true` in the `polso-preflight` environment, which holds the
@@ -65,6 +66,26 @@ works when the reverted change was JavaScript only; a reverted native change get
 Polso Preview has its own bundle ID, so it asks for Health access again and pairs with your
 server separately from Polso Dev.
 
+### Building and signing
+
+Preflight and App Store builds take two jobs, on separate runners, so that the native build never
+runs next to a credential:
+
+1. **build** gets no environment, no secret and a read-only GitHub token. `scripts/build-app.sh`
+   generates `ios/`, runs `pod install` and compiles the app without signing it. CocoaPods, the pods
+   and the prebuilt libraries they download aren't in the lockfile, so this is where a hijacked one
+   would run. The app goes to the next job as the workflow artifact `unsigned-app`.
+2. **publish** holds the credentials. It runs `eas build --local`, which gets the next build number
+   and the signing certificate from EAS. Instead of building, that starts
+   `scripts/eas-local-build.cjs`, which signs the app with `scripts/sign-app.cjs`. The job never
+   runs CocoaPods or the native build, and it checks the app first: its bundle ID, version, update
+   channel and runtime version must be this release's, and it may hold no links and no extensions.
+   The entitlements come from the app config and the provisioning profile, not from the app.
+
+The split protects the credentials, not the app: a hijacked pod would still be compiled into it.
+An app extension needs a signature and a provisioning profile of its own, which `sign-app.cjs`
+doesn't make yet.
+
 ### What the Expo token can do
 
 Over-the-air updates aren't signed. EAS publishes
@@ -75,8 +96,9 @@ Enterprise plans, and Polso uses the Free plan.
   their own JavaScript on every phone with the app, with its Health access and its pairing token.
   A token with that access covers every app in the Expo account. Releases get theirs from the GitHub
   environments `polso-preflight` and `app-store`. The approval that `app-store` asks for protects
-  the workflow, not the token. The release steps also run the app's dependencies (eas-cli, Metro,
-  the native build), which could copy it.
+  the workflow, not the token. The steps that hold it also run npm packages from the lockfile
+  (eas-cli, the app config's plugins, Metro), which could copy it. The native build runs in a job
+  without it.
 - **Variables on EAS:** eas-cli hands the variables set on EAS (`eas env`) to the app config, the
   bundler and every command it starts, and the Expo token can add them. Polso sets none there:
   build settings live in `eas.json`. Every eas command in `scripts/preflight.sh` and
@@ -84,11 +106,11 @@ Enterprise plans, and Polso uses the Free plan.
   whenever EAS returns any, so a variable added with the token can't run code next to the App Store
   Connect key or change what gets built.
 - **Provisioning profiles:** builds get theirs from EAS, where the Expo token can replace it, and a
-  crafted one might run code in the build job. `scripts/eas-local-build.cjs` refuses every profile
-  whose SHA-256 isn't in `certs/provisioning-profiles.json`. After renewing a profile (they last a
-  year), commit the SHA-256 of the file Apple issued (`shasum -a 256 <file>`) there, not one read
-  from EAS or from the log of a refused build. The same script starts the build plugin the lockfile pins, where
-  `eas build --local` would download one.
+  crafted one could change what the app may do and which certificate signs it.
+  `scripts/eas-local-build.cjs` refuses every profile whose SHA-256 isn't in
+  `certs/provisioning-profiles.json`. After renewing a profile (they last a year), commit the
+  SHA-256 of the file Apple issued (`shasum -a 256 <file>`) there, not one read from EAS or from
+  the log of a refused build.
 
 **If the token leaks:**
 
@@ -123,12 +145,14 @@ refuse unsigned updates. They need the next build from TestFlight.
 The **App Store** workflow releases Polso, the App Store app, from `main`. It runs only in
 `lightwork-studio/polso`, and only while `POLSO_APP_STORE_ENABLED` is `true` in the `app-store`
 environment, which holds the App Store Connect key and the Expo token, admits `main` alone, and
-waits for the maintainer's approval on every run, with no admin bypass.
+waits for the maintainer's approval on every run, with no admin bypass. A release asks for it after
+the build, which needs no credentials.
 
 - **A release** starts with a version tag such as `v1.0.0` on the final commit of a pull request
   merged into `main`, once CI has passed on it. The workflow checks both before any job gets a
-  key, then builds that commit on a GitHub macOS runner with the tag's version, uploads it to App
-  Store Connect, and records it as a GitHub deployment to `app-store`, with its runtime version.
+  key, then builds that commit with the tag's version (see Building and signing). Once you approve
+  the `publish` job, it signs the app, uploads it to App Store Connect, and records it as a GitHub
+  deployment to `app-store`, with its runtime version.
   If the `record` job fails, re-run it alone: fixes for the release need it. The run's summary
   names the build number. Submit exactly that build for review in App Store Connect: preflight's
   key can upload builds for this app too, so any other build of that version didn't come from an
