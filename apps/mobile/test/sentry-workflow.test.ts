@@ -23,6 +23,8 @@ it("runs after Preflight and the App Store workflow, outside their queues", () =
   expect(workflow).toContain(
     "github.event.workflow_run.head_repository.full_name == github.repository",
   );
+  // A job's if sees no environment's variables, so a switch kept in one would skip the job forever.
+  expect(workflow).not.toMatch(/vars\./);
 });
 
 it("holds the Sentry token and nothing else, in the sentry environment, and only for the upload", () => {

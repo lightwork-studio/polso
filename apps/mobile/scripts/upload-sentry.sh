@@ -38,8 +38,17 @@ warn() { echo "::warning::$1"; }
 # every runner; the alarm stays set through exec.
 limit="${POLSO_SENTRY_TIMEOUT:-300}"
 timed() { perl -e 'alarm shift; exec @ARGV or die "Not run: $!\n"' "$limit" "$@"; }
-# Uploads one bundle and its map, matched by the debug ID in the map.
+# Uploads one bundle and its map, matched by the debug ID in the map. Metro writes it as debugId,
+# and Sentry's CLI 3 reads debug_id, so the map gets both first, as Sentry's Expo script does.
 upload_map() {
+  node -e '
+    const fs = require("fs");
+    const map = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    const id = map.debugId ?? map.debug_id;
+    if (id && (map.debugId !== id || map.debug_id !== id)) {
+      fs.writeFileSync(process.argv[1], JSON.stringify({ ...map, debugId: id, debug_id: id }));
+    }
+  ' "$2" || warn "The source map $(basename "$2") isn't JSON."
   timed "$cli" sourcemaps upload --no-rewrite --debug-id-reference "$1" "$2" ||
     warn "Uploading the source map of $(basename "$1") to Sentry failed."
 }

@@ -217,6 +217,11 @@ describe.skipIf(process.platform === "win32")("upload-sentry.sh", () => {
         join(js, "entry.hbc.map"),
       ],
     ]);
+    // Sentry's CLI 3 reads debug_id; Metro writes debugId.
+    expect(JSON.parse(readFileSync(join(js, "entry.hbc.map"), "utf8"))).toMatchObject({
+      debugId: DEBUG_ID,
+      debug_id: DEBUG_ID,
+    });
     const failed = upload(update, { TEST_FAIL: "1" }, "update");
     expect(failed.status).toBe(0);
     expect(failed.stdout).toContain("::warning::Uploading the source map of entry.hbc");
