@@ -23,6 +23,18 @@ it("runs after Preflight and the App Store workflow, outside their queues", () =
   expect(workflow).toContain(
     "github.event.workflow_run.head_repository.full_name == github.repository",
   );
+  // Only main's own runs: one on another branch would run that branch's workflow file.
+  expect(workflow).toContain("github.event.workflow_run.head_branch == 'main' &&");
+  const events = workflow.match(/github\.event\.workflow_run\.event == '(\w+)'/g);
+  expect(events).toEqual([
+    "github.event.workflow_run.event == 'workflow_run'",
+    "github.event.workflow_run.event == 'workflow_dispatch'",
+  ]);
+  // Preflight and App Store start only that way.
+  for (const name of ["preflight.yml", "app-store.yml"]) {
+    const on = read(name).match(/^on:\n((?: {2}.+\n)+)/m)?.[1] ?? "";
+    expect(on.match(/^ {2}\w+:/gm), name).toEqual(["  workflow_run:", "  workflow_dispatch:"]);
+  }
   // A job's if sees no environment's variables, so a switch kept in one would skip the job forever.
   expect(workflow).not.toMatch(/vars\./);
 });
