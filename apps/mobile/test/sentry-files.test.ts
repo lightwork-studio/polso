@@ -18,7 +18,11 @@ import { afterEach, describe, expect, it } from "vitest";
 const require = createRequire(import.meta.url);
 const script = (name: string) => fileURLToPath(new URL(`../scripts/${name}`, import.meta.url));
 const { checkSentryFiles } = require("../scripts/check-sentry-files.cjs") as {
-  checkSentryFiles: (folder: string) => void;
+  checkSentryFiles: (
+    folder: string,
+    kind?: "build" | "update",
+    limits?: { bytes: number; files: number },
+  ) => void;
 };
 
 const DEBUG_ID = "11111111-2222-4333-8444-555555555555";
@@ -109,6 +113,28 @@ describe("check-sentry-files.cjs", () => {
     expect(() => checkSentryFiles(flat)).toThrow("unexpected: dSYMs");
   });
 
+  it("refuses more files or bytes than a build has", () => {
+    const files = sentryFiles();
+    expect(() => checkSentryFiles(files, "build", { bytes: 1_000, files: 4 })).toThrow(
+      "over 4 entries",
+    );
+    expect(() => checkSentryFiles(files, "build", { bytes: 20, files: 100 })).toThrow(
+      "over 20 bytes",
+    );
+    expect(() => checkSentryFiles(files, "build", { bytes: 1_000, files: 100 })).not.toThrow();
+  });
+
+  it("takes any plain files from an update, but no links", () => {
+    const update = folder();
+    mkdirSync(join(update, "_expo", "static", "js", "ios"), { recursive: true });
+    writeFileSync(join(update, "metadata.json"), "{}");
+    writeFileSync(join(update, "_expo", "static", "js", "ios", "entry.hbc"), "bytecode");
+    expect(() => checkSentryFiles(update, "update")).not.toThrow();
+    expect(() => checkSentryFiles(update, "build")).toThrow("unexpected");
+    linkSync(join(update, "metadata.json"), join(update, "copy.json"));
+    expect(() => checkSentryFiles(update, "update")).toThrow("link or special file");
+  });
+
   it("refuses hard links, which could point the upload at a file of the job", () => {
     const linked = sentryFiles();
     linkSync(join(linked, "main.jsbundle"), join(linked, "dSYMs", "copy"));
@@ -132,15 +158,16 @@ require("node:fs").appendFileSync(process.env.TEST_CALLS, JSON.stringify(process
 process.exit(process.env.TEST_FAIL ? 1 : 0);
 `;
 
-describe.skipIf(process.platform === "win32")("upload-sentry.sh build", () => {
-  function upload(files: string, env: Record<string, string> = {}) {
+describe.skipIf(process.platform === "win32")("upload-sentry.sh", () => {
+  function upload(files: string, env: Record<string, string> = {}, mode = "build") {
     const work = folder();
     const archive = join(work, "sentry.tar");
     spawnSync("tar", ["-cf", archive, "-C", files, "."]);
+    const source = mode === "build" ? archive : files;
     const cli = join(work, "sentry-cli");
     writeFileSync(cli, FAKE_CLI, { mode: 0o755 });
     const calls = join(work, "calls.jsonl");
-    const run = spawnSync("bash", [script("upload-sentry.sh"), "build", archive], {
+    const run = spawnSync("bash", [script("upload-sentry.sh"), mode, source], {
       encoding: "utf8",
       env: {
         NODE_ENV: "test",
@@ -164,17 +191,47 @@ describe.skipIf(process.platform === "win32")("upload-sentry.sh build", () => {
   it("uploads the map with the bundle's debug ID, then the dSYMs", () => {
     const run = upload(sentryFiles());
     expect(run.status, run.stderr).toBe(0);
-    expect(run.calls.map((args) => args.slice(0, 3))).toEqual([
-      ["sourcemaps", "upload", "--debug-id-reference"],
+    // As they are: with rewriting, the CLI would read the files a map names into the upload.
+    expect(run.calls.map((args) => args.slice(0, 4))).toEqual([
+      ["sourcemaps", "upload", "--no-rewrite", "--debug-id-reference"],
       ["debug-files", "upload", expect.stringMatching(/dSYMs$/)],
     ]);
+  });
+
+  it("uploads each of an update's bundles with its map, and only warns when that fails", () => {
+    const update = folder();
+    const js = join(update, "_expo", "static", "js", "ios");
+    mkdirSync(js, { recursive: true });
+    writeFileSync(join(js, "entry.hbc"), "bytecode");
+    writeFileSync(join(js, "entry.hbc.map"), JSON.stringify({ version: 3, debugId: DEBUG_ID }));
+    writeFileSync(join(update, "metadata.json"), "{}");
+    const run = upload(update, {}, "update");
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.calls).toEqual([
+      [
+        "sourcemaps",
+        "upload",
+        "--no-rewrite",
+        "--debug-id-reference",
+        join(js, "entry.hbc"),
+        join(js, "entry.hbc.map"),
+      ],
+    ]);
+    const failed = upload(update, { TEST_FAIL: "1" }, "update");
+    expect(failed.status).toBe(0);
+    expect(failed.stdout).toContain("::warning::Uploading the source map of entry.hbc");
+
+    symlinkSync("/etc/hostname", join(update, "hostname"));
+    const linked = upload(update, {}, "update");
+    expect(linked.status).toBe(1);
+    expect(linked.calls).toEqual([]);
   });
 
   it("only warns when an upload fails or hangs", () => {
     const failed = upload(sentryFiles(), { TEST_FAIL: "1" });
     expect(failed.status).toBe(0);
     expect(failed.stdout).toContain(
-      "::warning::Uploading the build's source map to Sentry failed.",
+      "::warning::Uploading the source map of main.jsbundle to Sentry failed.",
     );
     expect(failed.stdout).toContain(
       "::warning::Uploading the build's debug symbols to Sentry failed.",
@@ -190,7 +247,9 @@ describe.skipIf(process.platform === "win32")("upload-sentry.sh build", () => {
     });
     expect(slow.status).toBe(0);
     expect(Date.now() - started).toBeLessThan(15_000);
-    expect(slow.stdout).toContain("::warning::Uploading the build's source map to Sentry failed.");
+    expect(slow.stdout).toContain(
+      "::warning::Uploading the source map of main.jsbundle to Sentry failed.",
+    );
   }, 30_000);
 
   it("uploads nothing from files that aren't what the build writes", () => {

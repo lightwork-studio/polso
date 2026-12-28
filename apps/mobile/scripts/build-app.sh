@@ -13,7 +13,7 @@
 #
 # The archive holds the app and its crash symbols: <Name>.app and Symbols/. The optional second
 # archive holds what Sentry needs to read crash reports from this build: the JavaScript bundle, its
-# source map with the bundle's debug ID, and the dSYMs. The workflow's Sentry job uploads it
+# source map with the bundle's debug ID, and the dSYMs. The Sentry workflow (sentry.yml) uploads it
 # (scripts/upload-sentry.sh); the build itself uploads nothing. It is best-effort: without a source
 # map the build only warns, and crash reports from it show unreadable frames.
 set -euo pipefail

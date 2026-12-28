@@ -1,0 +1,95 @@
+name: Sentry
+# Uploads what Sentry needs to read Polso's crash reports after a Preflight or App Store run: a new
+# build's source map and debug symbols, once that run's record job recorded the build, and an
+# update's bundles and source maps (apps/mobile/scripts/upload-sentry.sh).
+#
+# A workflow of its own, so a release, a fix or the next preflight never waits for it, outside their
+# concurrency groups. Its job holds the Sentry token and nothing else, in the sentry environment,
+# which admits main alone: the build's files come from a job that ran code from outside the
+# lockfile, so they are never unpacked next to the release credentials. upload-sentry.sh checks
+# them first, and a failed upload only warns.
+on:
+  workflow_run:
+    workflows: [Preflight, App Store]
+    types: [completed]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  upload:
+    # workflow_run jobs run on main whatever started them; only this repository's runs qualify.
+    if: >-
+      github.repository == 'lightwork-studio/polso' &&
+      github.ref == 'refs/heads/main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    environment: sentry
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Reads the run's jobs and artifacts.
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Find what the run shipped
+        id: shipped
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          # A build counts once the record job recorded it: then TestFlight or App Store Connect has
+          # it. An update's maps exist only if the update was published.
+          recorded="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs" \
+            --jq '[.jobs[] | select(.name == "record" and .conclusion == "success")] | length')"
+          artifacts="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts" \
+            --jq '[.artifacts[] | select(.expired | not) | .name] | join(" ")')"
+          build=false
+          update=false
+          if [ "$recorded" -gt 0 ] && [[ " $artifacts " == *" sentry-files "* ]]; then build=true; fi
+          if [[ " $artifacts " == *" update-maps "* ]]; then update=true; fi
+          any=false
+          if [ "$build" = true ] || [ "$update" = true ]; then any=true; fi
+          printf 'build=%s\nupdate=%s\nany=%s\n' "$build" "$update" "$any" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.shipped.outputs.build == 'true'
+        with:
+          name: sentry-files
+          path: ${{ runner.temp }}/sentry
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.shipped.outputs.update == 'true'
+        with:
+          name: update-maps
+          path: ${{ runner.temp }}/update
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      # The scripts come from main as it is now, never from the run's files.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: steps.shipped.outputs.any == 'true'
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        if: steps.shipped.outputs.any == 'true'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.shipped.outputs.any == 'true'
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+        if: steps.shipped.outputs.any == 'true'
+      - name: Upload the source maps and debug symbols
+        if: steps.shipped.outputs.any == 'true'
+        working-directory: apps/mobile
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          BUILD: ${{ steps.shipped.outputs.build }}
+          UPDATE: ${{ steps.shipped.outputs.update }}
+        run: |
+          if [ "$BUILD" = true ]; then
+            ./scripts/upload-sentry.sh build "$RUNNER_TEMP/sentry/sentry.tar"
+          fi
+          if [ "$UPDATE" = true ]; then
+            ./scripts/upload-sentry.sh update "$RUNNER_TEMP/update"
+          fi

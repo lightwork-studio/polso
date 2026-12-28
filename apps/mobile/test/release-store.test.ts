@@ -78,16 +78,6 @@ if (command === "env:exec") {
 } else if (command !== "install") process.exit(2);
 `;
 
-// Stands in for Sentry's CLI: records what it was asked and could see, and fails every upload.
-const FAKE_SENTRY_CLI = `#!/usr/bin/env node
-const fs = require("node:fs");
-if (process.argv[2] === "--version") { console.log("sentry-cli 3.0.0"); process.exit(0); }
-const seen = ["SENTRY_AUTH_TOKEN", "EXPO_TOKEN", "ASC_API_KEY_P8", "ASC_API_KEY_ID", "ASC_API_ISSUER_ID", "GH_TOKEN"]
-  .filter((name) => process.env[name] !== undefined);
-fs.appendFileSync(process.env.TEST_CALLS, JSON.stringify({ command: "sentry-cli", args: process.argv.slice(2), seen, token: process.env.SENTRY_AUTH_TOKEN }) + "\\n");
-process.exit(1);
-`;
-
 // Stands in for gh: answers a lookup of the build records with the deployments in TEST_RECORDS.
 const FAKE_GH = `#!/usr/bin/env node
 const fs = require("node:fs");
@@ -136,8 +126,6 @@ function setUp() {
     "preflight-config.mts",
     "eas-no-server-env.cjs",
     "store-build-info.mts",
-    "upload-sentry.sh",
-    "check-sentry-files.cjs",
   ]) {
     cpSync(new URL(`scripts/${script}`, mobile), join(cwd, "scripts", script));
   }
@@ -149,7 +137,6 @@ function setUp() {
   writeFileSync(ipa, storeIpa());
   writeFileSync(join(bin, "pnpm"), FAKE_PNPM, { mode: 0o755 });
   writeFileSync(join(bin, "gh"), FAKE_GH, { mode: 0o755 });
-  writeFileSync(join(bin, "sentry-cli"), FAKE_SENTRY_CLI, { mode: 0o755 });
 
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -201,7 +188,7 @@ function setUp() {
       : [];
     return { ...run, calls: made, output: readFileSync(output, "utf8") };
   };
-  return { work, cwd, bin, git, release, easJson, ipa };
+  return { work, cwd, git, release, easJson, ipa };
 }
 
 it.skipIf(process.platform === "win32")(
@@ -462,43 +449,27 @@ it.skipIf(process.platform === "win32")(
 );
 
 it.skipIf(process.platform === "win32")(
-  "uploads a fix's source maps to Sentry with the Sentry token alone, and ships even if that fails",
+  "leaves a fix's bundles and source maps for the Sentry workflow, and never gives eas-cli its token",
   { timeout: 60_000 },
   () => {
-    const { work, bin, git, release } = setUp();
+    const { work, cwd, git, release } = setUp();
     try {
       git("commit", "-q", "--allow-empty", "-m", "Fix");
       git("update-ref", "refs/remotes/origin/main", "HEAD");
-      const finished = records("native-runtime");
-      const sentryCli = join(bin, "sentry-cli");
-
-      // Without the token, as in a fork, it says so and uploads nothing.
-      const without = release("ota", { TEST_RECORDS: finished, SENTRY_CLI_EXECUTABLE: sentryCli });
-      expect(without.status, without.stderr).toBe(0);
-      expect(without.stdout).toContain(
-        "::notice::No SENTRY_AUTH_TOKEN, so no source maps go to Sentry.",
-      );
-      expect(without.calls.some((call) => call.command === "sentry-cli")).toBe(false);
-
-      // With it, Sentry's CLI gets the update's bundle and map, and its failure only warns.
-      const failing = release("ota", {
-        TEST_RECORDS: finished,
+      const ota = release("ota", {
+        TEST_RECORDS: records("native-runtime"),
         SENTRY_AUTH_TOKEN: "sentry-token",
-        SENTRY_CLI_EXECUTABLE: sentryCli,
       });
-      expect(failing.status, failing.stderr).toBe(0);
-      expect(failing.stdout).toContain(
-        "::warning::Uploading the update's source maps to Sentry failed.",
-      );
-      const upload = failing.calls.find((call) => call.command === "sentry-cli");
-      expect(upload.args.slice(0, 3)).toEqual(["sourcemaps", "upload", "--debug-id-reference"]);
-      // The Sentry token goes to Sentry's CLI and nothing else of the job's does.
-      expect(upload).toMatchObject({ token: "sentry-token", seen: ["SENTRY_AUTH_TOKEN"] });
-      // eas-cli and whatever it starts never see the Sentry token.
-      for (const call of failing.calls.filter((call) => call.secrets)) {
+      expect(ota.status, ota.stderr).toBe(0);
+      expect(ota.calls.map((call) => call.command)).toContain("update");
+      for (const call of ota.calls.filter((call) => call.secrets)) {
         expect(call.secrets, call.command).toEqual([]);
       }
-      expect(failing.calls.map((call) => call.command)).toContain("update");
+      // The workflow uploads this folder as the update-maps artifact; only an update leaves it.
+      const maps = join(cwd, "update-maps", "_expo", "static", "js", "ios");
+      expect(readFileSync(join(maps, "entry.hbc.map"), "utf8")).toContain("debugId");
+      expect(existsSync(join(cwd, "dist"))).toBe(false);
+      expect(ota.stdout + ota.stderr).not.toContain("sentry-token");
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
