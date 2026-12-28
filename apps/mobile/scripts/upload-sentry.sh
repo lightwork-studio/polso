@@ -6,8 +6,8 @@
 #   upload-sentry.sh build <sentry.tar>   the bundle, map and dSYMs build-app.sh wrote
 #   upload-sentry.sh update <folder>      an over-the-air update's bundles and maps (eas update's dist)
 #
-# Without SENTRY_AUTH_TOKEN, as in a fork or before the token exists, it says so and uploads
-# nothing. A failed or slow upload only warns: the release itself has shipped, and crash reports
+# Without SENTRY_AUTH_TOKEN, as in a fork or before the token exists, it warns on the run's page
+# and uploads nothing. A failed or slow upload only warns: the release itself has shipped, and crash reports
 # still arrive, just with unreadable frames. Files that aren't what a build or an update holds fail
 # it (scripts/check-sentry-files.cjs). Sentry's CLI uploads the maps as they are (--no-rewrite), so
 # it never reads a file a map names.
@@ -26,7 +26,8 @@ if [ -z "$source" ]; then
   exit 1
 fi
 if [ -z "${SENTRY_AUTH_TOKEN:-}" ]; then
-  echo "::notice::No SENTRY_AUTH_TOKEN, so no source maps go to Sentry."
+  echo "::warning::SENTRY_AUTH_TOKEN isn't set, so nothing went to Sentry."
+  echo "SENTRY_AUTH_TOKEN isn't set, so nothing went to Sentry." >>"${GITHUB_STEP_SUMMARY:-/dev/stderr}"
   exit 0
 fi
 

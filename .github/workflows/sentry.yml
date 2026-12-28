@@ -21,9 +21,11 @@ defaults:
 jobs:
   upload:
     # workflow_run jobs run on main whatever started them, so the sentry environment's branch rule
-    # doesn't stop anything. Only runs of main's own Preflight and App Store workflows qualify, as
-    # their CI or tag runs and manual runs on main start them: a run on another branch uses that
-    # branch's workflow file, which could leave crafted files for this job.
+    # doesn't stop anything. Only runs of main's own Preflight and App Store workflow files may feed
+    # this job: a run started by a pull request or on another ref uses that ref's file, which could
+    # leave crafted files. The event check keeps out every start but a workflow_run, which runs
+    # main's file, and a manual run, whose commit the first step checks is on main. The repository
+    # and branch checks only read names.
     if: >-
       github.repository == 'lightwork-studio/polso' &&
       github.ref == 'refs/heads/main' &&
@@ -39,6 +41,22 @@ jobs:
       actions: read
       contents: read
     steps:
+      # A run's head_branch is only a name: a manual run on a tag called main passes the check above.
+      # So the run's commit must be on main before anything of it is read.
+      - name: Check that the run's commit is on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [[ ! "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::The run's commit isn't a commit ID."
+            exit 1
+          fi
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$HEAD_SHA...main" --jq .status)"
+          if [ "$status" != identical ] && [ "$status" != ahead ]; then
+            echo "::error::The run's commit isn't on main ($status), so nothing of it goes to Sentry."
+            exit 1
+          fi
       - name: Find what the run shipped
         id: shipped
         env:

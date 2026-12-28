@@ -68,3 +68,20 @@ it("uploads a build only once its run recorded it, and an update only if it was 
     expect(download, name).toMatch(/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333/);
   }
 });
+
+it("reads nothing of a run until its commit is on main", () => {
+  // A manual run on a tag called main has head_branch main, so the name alone proves nothing.
+  const [check = "", ...rest] = steps;
+  expect(check).toContain("name: Check that the run's commit is on main");
+  expect(check).toContain("HEAD_SHA: ${{ github.event.workflow_run.head_sha }}");
+  expect(check).toContain(
+    'gh api "repos/$GITHUB_REPOSITORY/compare/$HEAD_SHA...main" --jq .status',
+  );
+  expect(check).toContain('if [ "$status" != identical ] && [ "$status" != ahead ]; then');
+  expect(check).toMatch(/exit 1/);
+  // The SHA reaches the script through env only, never spliced into it.
+  const script = check.slice(check.indexOf("run: |"));
+  expect(script).not.toContain("${{");
+  expect(rest.some((step) => step.includes("download-artifact"))).toBe(true);
+  expect(steps.findIndex((step) => step.includes("download-artifact"))).toBeGreaterThan(0);
+});

@@ -266,10 +266,22 @@ describe.skipIf(process.platform === "win32")("upload-sentry.sh", () => {
     expect(run.calls).toEqual([]);
   });
 
-  it("says so and uploads nothing without the token", () => {
-    const run = upload(sentryFiles(), { SENTRY_AUTH_TOKEN: "" });
-    expect(run.status).toBe(0);
-    expect(run.stdout).toContain("::notice::No SENTRY_AUTH_TOKEN");
-    expect(run.calls).toEqual([]);
+  it("warns on the run's page and uploads nothing without the token", () => {
+    for (const mode of ["build", "update"] as const) {
+      const summary = join(folder(), "summary.md");
+      const run = upload(
+        sentryFiles(),
+        { SENTRY_AUTH_TOKEN: "", GITHUB_STEP_SUMMARY: summary },
+        mode,
+      );
+      expect(run.status).toBe(0);
+      expect(run.stdout.split("\n")).toContain(
+        "::warning::SENTRY_AUTH_TOKEN isn't set, so nothing went to Sentry.",
+      );
+      expect(readFileSync(summary, "utf8")).toBe(
+        "SENTRY_AUTH_TOKEN isn't set, so nothing went to Sentry.\n",
+      );
+      expect(run.calls).toEqual([]);
+    }
   });
 });
