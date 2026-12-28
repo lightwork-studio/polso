@@ -108,3 +108,15 @@ it("lets only the record job write build records, and it runs no code from the r
   expect(record).toContain('-f ref="$SHA"');
   expect(all.publish).toContain("built: ${{ steps.publish.outputs.built }}");
 });
+
+it("hands an update's maps to the Sentry workflow and holds no Sentry token itself", () => {
+  // The Sentry workflow (sentry.yml) uploads them, outside this workflow's queue.
+  expect(workflow).not.toMatch(/SENTRY|environment: sentry/);
+  for (const name of ["decide", "publish"]) {
+    const job = all[name] ?? "";
+    expect(job, name).toMatch(
+      /- uses: actions\/upload-artifact@\w+ # v4\n(?: {8}if: .+\n)? {8}with:\n {10}name: update-maps\n {10}path: apps\/mobile\/update-maps\n {10}if-no-files-found: ignore\n/,
+    );
+  }
+  expect(all.build).toContain("name: sentry-files");
+});

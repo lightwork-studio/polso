@@ -30,7 +30,8 @@ asc_key="${ASC_API_KEY_P8:-}"
 asc_key_id="${ASC_API_KEY_ID:-}"
 asc_issuer_id="${ASC_API_ISSUER_ID:-}"
 gh_token="${GH_TOKEN:-}"
-unset ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID GH_TOKEN
+# The Sentry workflow (sentry.yml) holds the Sentry token; were it set here, eas-cli wouldn't get it.
+unset ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID GH_TOKEN SENTRY_AUTH_TOKEN
 repo="${GITHUB_REPOSITORY:-lightwork-studio/polso}"
 
 tag="${1:-}"
@@ -202,6 +203,10 @@ if [ "$mode" = ota ]; then
   eas update --channel production --platform ios --environment production \
     --message "$tag $commit $(git log -1 --format=%s)" --non-interactive
   report "Commit $short published to $tag's store builds as an update on production."
+  # The update's bundles and source maps, which the workflow hands to the Sentry workflow. Only an
+  # update leaves this folder.
+  rm -rf update-maps
+  if [ -d dist ]; then mv dist update-maps; fi
   exit 0
 fi
 

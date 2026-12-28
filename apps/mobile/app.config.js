@@ -24,6 +24,11 @@ const variants = {
     projectId: "ba5c8cd5-db71-414c-b82e-45614eac1296",
   },
 };
+// Crash and bug reports go to Polso's Sentry project in Sentry's EU region (src/diagnostics). The
+// DSN only lets the app send reports, so it is public. All three variants report to the one
+// project, told apart by their environment. Forks set their own, or leave it empty: then the app
+// sends no reports, and "Report a problem" opens an email instead. Screenshot builds never report.
+const sentry = { dsn: "" };
 // The App Store version comes from the release tag (scripts/release-store.sh), so each release
 // gets the version App Store Connect expects without a commit. Other builds keep app.json's.
 const STORE_VERSION = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
@@ -64,6 +69,10 @@ module.exports = ({ config }) => {
     }
     extra.polsoScreenshots = true;
   }
+  if (sentry.dsn && !screenshotBuild) {
+    extra.sentryDsn = sentry.dsn;
+    extra.polsoVariant = variant;
+  }
   return {
     ...shared,
     ...app,
@@ -79,3 +88,4 @@ module.exports = ({ config }) => {
 };
 // For tests.
 module.exports.variants = variants;
+module.exports.sentry = sentry;

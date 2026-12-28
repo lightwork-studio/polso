@@ -30,7 +30,8 @@ asc_key="${ASC_API_KEY_P8:-}"
 asc_key_id="${ASC_API_KEY_ID:-}"
 asc_issuer_id="${ASC_API_ISSUER_ID:-}"
 gh_token="${GH_TOKEN:-}"
-unset ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID GH_TOKEN
+# The Sentry workflow (sentry.yml) holds the Sentry token; were it set here, eas-cli wouldn't get it.
+unset ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID GH_TOKEN SENTRY_AUTH_TOKEN
 repo="${GITHUB_REPOSITORY:-lightwork-studio/polso}"
 
 # The lockfile pins eas-cli and everything it loads, since it runs with the release credentials.
@@ -134,6 +135,10 @@ if [ "$usable_builds" -gt 0 ]; then
   eas update --channel preflight --platform ios --environment preview \
     --message "$message" --non-interactive
   report "Commit $commit published as an update on preflight."
+  # The update's bundles and source maps, which the workflow hands to the Sentry workflow. Only an
+  # update leaves this folder.
+  rm -rf update-maps
+  if [ -d dist ]; then mv dist update-maps; fi
   exit 0
 fi
 

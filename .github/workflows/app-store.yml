@@ -144,7 +144,7 @@ jobs:
         working-directory: apps/mobile
         env:
           RELEASE_TAG: ${{ needs.verify.outputs.tag }}
-        run: POLSO_STORE_VERSION="${RELEASE_TAG#v}" ./scripts/build-app.sh production "$RUNNER_TEMP/app.tar"
+        run: POLSO_STORE_VERSION="${RELEASE_TAG#v}" ./scripts/build-app.sh production "$RUNNER_TEMP/app.tar" "$RUNNER_TEMP/sentry.tar"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: unsigned-app
@@ -153,6 +153,15 @@ jobs:
           # A re-run of this job replaces its own.
           overwrite: true
           # The approval may take as long as GitHub waits for one.
+          retention-days: 30
+      # The source map and dSYMs for Sentry. The Sentry workflow (sentry.yml) uploads them once the
+      # record job recorded the build; this job has no token.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sentry-files
+          path: ${{ runner.temp }}/sentry.tar
+          if-no-files-found: error
+          overwrite: true
           retention-days: 30
 
   # Signs that app and uploads it to App Store Connect. Never runs pod install or the native build.
@@ -312,3 +321,12 @@ jobs:
           POLSO_STORE_TAG_COMMIT: ${{ needs.verify.outputs.tag_commit }}
           POLSO_APPROVED_STORE_TAG: ${{ vars.POLSO_APPROVED_STORE_TAG }}
         run: ./scripts/release-store.sh "$RELEASE_TAG" ota
+      # The update's bundles and source maps, for the Sentry workflow (sentry.yml) to upload.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.enabled.outputs.on == 'true'
+        with:
+          name: update-maps
+          path: apps/mobile/update-maps
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 3

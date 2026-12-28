@@ -20,6 +20,7 @@ it.skipIf(process.platform === "win32")(
       "ASC_API_ISSUER_ID",
       "GH_TOKEN",
       "GITHUB_TOKEN",
+      "SENTRY_AUTH_TOKEN",
     ]) {
       const refused = build(["preview", "/tmp/never-written.tar"], { [name]: "a-credential" });
       expect(refused.status, name).toBe(1);

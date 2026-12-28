@@ -2,10 +2,14 @@ import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
 import { AppState } from "react-native";
+import { startSentry } from "../src/diagnostics/sentry";
 import { agentAccess } from "../src/mcp/runtime";
 import { useScreenshotScene } from "../src/screenshots/scene";
 import { syncController } from "../src/sync/runtime";
 import { useColors } from "../src/ui/theme";
+
+// Crash reports start before anything else runs, so a crash at launch is reported too.
+startSentry();
 
 // A pairing link opened from a cold start still has the tabs to go back to.
 export const unstable_settings = { initialRouteName: "(tabs)" };
@@ -48,6 +52,7 @@ export default function RootLayout() {
         />
         <Stack.Screen name="pair" options={{ ...sheet, title: "Pair server" }} />
         <Stack.Screen name="agent-setup" options={{ ...sheet, title: "Set up an agent" }} />
+        <Stack.Screen name="report" options={{ ...sheet, title: "Report a problem" }} />
       </Stack>
     </>
   );

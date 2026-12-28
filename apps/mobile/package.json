@@ -11,6 +11,7 @@
   "dependencies": {
     "@kingstinct/react-native-healthkit": "16.2.0",
     "@polso/mcp": "workspace:*",
+    "@sentry/react-native": "8.41.0",
     "buffer": "5.7.1",
     "eventemitter3": "4.0.7",
     "expo": "~58.0.24",
@@ -19,6 +20,7 @@
     "expo-crypto": "~58.0.9",
     "expo-dev-client": "~58.0.21",
     "expo-file-system": "~58.0.15",
+    "expo-image-picker": "~58.0.10",
     "expo-keep-awake": "~58.0.4",
     "expo-linking": "~58.0.17",
     "expo-network": "~58.0.6",
@@ -35,6 +37,7 @@
     "react-native-tcp-socket": "6.4.3"
   },
   "devDependencies": {
+    "@sentry/core": "10.78.2",
     "@types/node": "^22.0.0",
     "@types/react": "~19.3.0",
     "eas-cli": "27.11.0"

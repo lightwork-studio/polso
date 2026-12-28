@@ -224,6 +224,27 @@ describe("sync controller", () => {
     expect(controller.getView()).toMatchObject({ server: link.server, status: { name: "idle" } });
   });
 
+  it("names the servers, token and code a crash report must not carry, also while pairing", async () => {
+    const { deps } = setup();
+    let answer: (token: string) => void = () => undefined;
+    const controller = new SyncController({
+      ...deps,
+      client: (url, token) => ({
+        ...deps.client(url, token),
+        pair: () => new Promise<string>((resolve) => (answer = resolve)),
+      }),
+    });
+    expect(controller.privateValues()).toEqual([]);
+    const pairing = controller.pair(link);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(controller.privateValues()).toEqual([link.server, CODE]);
+    answer("device-token");
+    await pairing;
+    expect(controller.privateValues()).toEqual([link.server, link.server, "device-token"]);
+    await controller.unpair(false);
+    expect(controller.privateValues()).toEqual([]);
+  });
+
   it("does nothing before pairing", async () => {
     const { deps, server } = setup();
     const controller = new SyncController(deps);

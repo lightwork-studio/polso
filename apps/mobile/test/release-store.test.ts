@@ -36,7 +36,7 @@ else {
   }
 }
 const flag = (name) => rest[rest.indexOf(name) + 1];
-const secrets = ["ASC_API_KEY_P8", "ASC_API_KEY_ID", "ASC_API_ISSUER_ID", "GH_TOKEN"]
+const secrets = ["ASC_API_KEY_P8", "ASC_API_KEY_ID", "ASC_API_ISSUER_ID", "GH_TOKEN", "SENTRY_AUTH_TOKEN"]
   .filter((name) => process.env[name] !== undefined);
 const runtime = fs.existsSync("runtime.txt") ? fs.readFileSync("runtime.txt", "utf8").trim() : "native-runtime";
 // eas-cli refuses a flag its command doesn't have, so this does too, from eas-cli's own list.
@@ -70,7 +70,12 @@ if (command === "env:exec") {
 } else if (command === "submit") {
   console.error("::set-output name=built::from-the-upload");
   if (process.env.TEST_SUBMIT_FAILS) process.exit(5);
-} else if (!["update", "install"].includes(command)) process.exit(2);
+} else if (command === "update") {
+  // An export's Hermes bundle and its map, as eas update leaves them in dist for Sentry.
+  fs.mkdirSync("dist/_expo/static/js/ios", { recursive: true });
+  fs.writeFileSync("dist/_expo/static/js/ios/entry.hbc", "bytecode");
+  fs.writeFileSync("dist/_expo/static/js/ios/entry.hbc.map", JSON.stringify({ version: 3, sources: [], mappings: "", debugId: "00000000-0000-4000-8000-000000000001" }));
+} else if (command !== "install") process.exit(2);
 `;
 
 // Stands in for gh: answers a lookup of the build records with the deployments in TEST_RECORDS.
@@ -437,6 +442,50 @@ it.skipIf(process.platform === "win32")(
         expect(refused.stderr, key).toContain(message);
         expect(refused.calls, key).toEqual([]);
       }
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "leaves a fix's bundles and source maps for the Sentry workflow, and never gives eas-cli its token",
+  { timeout: 60_000 },
+  () => {
+    const { work, cwd, git, release } = setUp();
+    try {
+      git("commit", "-q", "--allow-empty", "-m", "Fix");
+      git("update-ref", "refs/remotes/origin/main", "HEAD");
+      const ota = release("ota", {
+        TEST_RECORDS: records("native-runtime"),
+        SENTRY_AUTH_TOKEN: "sentry-token",
+      });
+      expect(ota.status, ota.stderr).toBe(0);
+      expect(ota.calls.map((call) => call.command)).toContain("update");
+      for (const call of ota.calls.filter((call) => call.secrets)) {
+        expect(call.secrets, call.command).toEqual([]);
+      }
+      // The workflow uploads this folder as the update-maps artifact; only an update leaves it.
+      const maps = join(cwd, "update-maps", "_expo", "static", "js", "ios");
+      expect(readFileSync(join(maps, "entry.hbc.map"), "utf8")).toContain("debugId");
+      expect(existsSync(join(cwd, "dist"))).toBe(false);
+      expect(ota.stdout + ota.stderr).not.toContain("sentry-token");
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "never hands the Sentry token to eas-cli in a build",
+  { timeout: 60_000 },
+  () => {
+    const { work, release } = setUp();
+    try {
+      const build = release("build", { SENTRY_AUTH_TOKEN: "sentry-token" });
+      expect(build.status, build.stderr).toBe(0);
+      expect(build.calls.map((call) => call.command)).toEqual(["env:exec", "build", "submit"]);
+      for (const call of build.calls) expect(call.secrets, call.command).toEqual([]);
     } finally {
       rmSync(work, { recursive: true, force: true });
     }

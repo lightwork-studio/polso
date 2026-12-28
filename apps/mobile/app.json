@@ -28,6 +28,22 @@
           "NSHealthUpdateUsageDescription": "Polso never writes to Health. It only reads the data you choose.",
           "background": true
         }
+      ],
+      [
+        "@sentry/react-native/expo",
+        {
+          "url": "https://de.sentry.io/",
+          "organization": "lightwork-studio",
+          "project": "polso"
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Polso opens your photos only when you pick a screenshot to attach to a problem report.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
       ]
     ],
     "experiments": {

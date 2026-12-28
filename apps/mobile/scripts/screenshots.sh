@@ -18,6 +18,8 @@ trap 'rm -rf "$work"' EXIT
 # Only Polso Dev can be a screenshot build (app.config.js refuses the others).
 export POLSO_APP_VARIANT=development
 export POLSO_SCREENSHOTS=1
+# A screenshot build carries no crash-report key and no token, so Sentry's Xcode phases stay off.
+export SENTRY_DISABLE_AUTO_UPLOAD=true
 
 if [ -z "${POLSO_SCREENSHOTS_APP:-}" ]; then
   pnpm exec expo prebuild --platform ios --no-install

@@ -140,3 +140,14 @@ it("lets only the record job write build records, and it runs no code from the r
   expect(all.record).toContain('-f ref="$SHA"');
   expect(all.publish).toContain("built: ${{ steps.publish.outputs.built }}");
 });
+
+it("hands a fix's maps to the Sentry workflow and holds no Sentry token itself", () => {
+  // The Sentry workflow (sentry.yml) uploads them, outside the app-store queue, so a release or a
+  // fix never waits for an upload.
+  expect(workflow).not.toMatch(/SENTRY|environment: sentry/);
+  const update = jobs(workflow).update ?? "";
+  expect(update).toMatch(
+    /- uses: actions\/upload-artifact@\w+ # v4\n {8}if: steps\.enabled\.outputs\.on == 'true'\n {8}with:\n {10}name: update-maps\n {10}path: apps\/mobile\/update-maps\n/,
+  );
+  expect(jobs(workflow).build).toContain("name: sentry-files");
+});
