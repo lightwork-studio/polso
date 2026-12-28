@@ -13,8 +13,9 @@
 #
 # The archive holds the app and its crash symbols: <Name>.app and Symbols/. The optional second
 # archive holds what Sentry needs to read crash reports from this build: the JavaScript bundle, its
-# source map with the bundle's debug ID, and the dSYMs. A job with SENTRY_AUTH_TOKEN uploads it
-# (scripts/upload-sentry.sh); the build itself uploads nothing.
+# source map with the bundle's debug ID, and the dSYMs. The workflow's Sentry job uploads it
+# (scripts/upload-sentry.sh); the build itself uploads nothing. It is best-effort: without a source
+# map the build only warns, and crash reports from it show unreadable frames.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -91,11 +92,14 @@ echo "Wrote the unsigned app to $output"
 
 if [ -n "$sentry_output" ]; then
   if [ ! -f "$SOURCEMAP_FILE" ]; then
-    echo "The build wrote no source map at $SOURCEMAP_FILE." >&2
-    exit 1
+    echo "::warning::The build wrote no source map, so Sentry can't read this build's JavaScript frames."
+  elif ! node -e 'const m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); process.exit(m.debugId || m.debug_id ? 0 : 1)' "$SOURCEMAP_FILE"; then
+    echo "::warning::The source map has no debug ID, so Sentry can't match it to this build's crashes."
   fi
-  cp "$work/out/"*.app/main.jsbundle "$work/sentry/main.jsbundle"
-  cp -R "$work/app.xcarchive/dSYMs" "$work/sentry/dSYMs"
+  cp "$work/out/"*.app/main.jsbundle "$work/sentry/main.jsbundle" ||
+    echo "::warning::The build has no main.jsbundle for Sentry."
+  cp -R "$work/app.xcarchive/dSYMs" "$work/sentry/dSYMs" ||
+    echo "::warning::The build has no dSYMs for Sentry."
   COPYFILE_DISABLE=1 tar -cf "$sentry_output" -C "$work/sentry" .
   echo "Wrote the files for Sentry to $sentry_output"
 fi

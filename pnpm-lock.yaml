@@ -107,6 +107,9 @@ importers:
         specifier: 6.4.3
         version: 6.4.3(patch_hash=f9d035cc4b0c29b7ae55ae02035ddee73c94155ad6f160e86f734e1a245cb64f)(react-native@0.88.1(@babel/core@7.29.13)(@react-native/metro-config@0.88.1(@babel/core@7.29.13))(@types/react@19.3.3)(react@19.3.0))
     devDependencies:
+      '@sentry/core':
+        specifier: 10.78.2
+        version: 10.78.2
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.7

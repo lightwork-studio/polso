@@ -75,7 +75,9 @@ it("builds the app in a job that holds nothing to steal", () => {
   for (const [name, job] of Object.entries(all)) {
     if (name === "build") continue;
     expect(job, name).not.toMatch(/build-app|pod install|xcodebuild|prebuild/);
-    expect(job.includes("download-artifact"), name).toBe(name === "publish");
+    // The sentry job gets the build's source map and symbols, never the app.
+    expect(job.includes("name: unsigned-app"), name).toBe(name === "publish" || name === "build");
+    expect(job.includes("download-artifact"), name).toBe(name === "publish" || name === "sentry");
   }
 });
 
@@ -89,8 +91,15 @@ it("hands the release credentials only to the steps that check or use them", () 
       .filter((step) => step.includes("secrets."))
       .map((step) => ({ name, step })),
   );
-  expect(holders.map(({ name }) => name)).toEqual(["publish", "publish", "update", "update"]);
-  for (const { step } of holders) {
+  expect(holders.map(({ name }) => name)).toEqual([
+    "publish",
+    "publish",
+    "sentry",
+    "update",
+    "update",
+  ]);
+  for (const { name, step } of holders) {
+    if (name === "sentry") continue; // Checked on its own below.
     expect(step).toMatch(
       /name: Check for the release credentials|run: \.\/scripts\/release-store\.sh "\$RELEASE_TAG" (build|ota)$/m,
     );
@@ -116,7 +125,7 @@ it("ships nothing while the switch is off, even after approval", () => {
 
 it("lets only the record job write build records, and it runs no code from the repository", () => {
   const all = jobs(workflow);
-  expect(Object.keys(all)).toEqual(["verify", "build", "publish", "record", "update"]);
+  expect(Object.keys(all)).toEqual(["verify", "build", "publish", "record", "sentry", "update"]);
   // Each job names every permission it gets; only record may write, and only deployments.
   const permissions = (job = "") => job.match(/^ {4}permissions:\n((?: {6}.+\n)+)/m)?.[1];
   expect(permissions(all.verify)).toBe(
@@ -125,6 +134,7 @@ it("lets only the record job write build records, and it runs no code from the r
   expect(permissions(all.build)).toBe("      contents: read\n");
   expect(permissions(all.publish)).toBe("      contents: read\n");
   expect(permissions(all.record)).toBe("      deployments: write\n");
+  expect(permissions(all.sentry)).toBe("      contents: read\n");
   expect(permissions(all.update)).toBe("      contents: read\n      deployments: read\n");
   expect(workflow).toMatch(/^permissions:\n {2}contents: read\n(?! )/m);
   // No environment, secrets, checkout or action: only the check of its input and the gh call,
@@ -139,4 +149,21 @@ it("lets only the record job write build records, and it runs no code from the r
   expect(all.record).toContain("SHA: ${{ needs.verify.outputs.tag_commit }}");
   expect(all.record).toContain('-f ref="$SHA"');
   expect(all.publish).toContain("built: ${{ steps.publish.outputs.built }}");
+});
+
+it("uploads a new build's Sentry files from a job that holds the Sentry token and nothing else", () => {
+  const sentry = jobs(workflow).sentry ?? "";
+  // The files come from the native build. Unpacked beside the release credentials, a link in them
+  // could point an upload at the key; so they reach only this job, after the build has shipped.
+  expect(sentry).toMatch(/^ {4}needs: \[(decide|verify), publish\]$/m);
+  expect(sentry).toContain("if: ${{ !cancelled() && needs.publish.outputs.built != '' }}");
+  expect(sentry.match(/secrets\.\w+/g)).toEqual(["secrets.SENTRY_AUTH_TOKEN"]);
+  expect(sentry).not.toMatch(/github\.token|GH_TOKEN|EXPO_TOKEN|ASC_API/);
+  expect(sentry).toMatch(/^ {4}permissions:\n {6}contents: read\n {4}\S/m);
+  expect(sentry).toContain("persist-credentials: false");
+  expect(sentry).toContain("name: sentry-files");
+  expect(sentry).toContain(
+    'run: ./scripts/upload-sentry.sh build "$RUNNER_TEMP/sentry/sentry.tar"',
+  );
+  expect(jobs(workflow).publish).not.toMatch(/sentry-files|POLSO_SENTRY_FILES/);
 });

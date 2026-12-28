@@ -78,6 +78,8 @@ export const NO_HEALTH_ACCESS =
 export class SyncController {
   private view: SyncView = { status: { name: "unpaired" } };
   private pairing?: Pairing;
+  /** The link a pairing that runs now pairs with. */
+  private pairingWith?: PairingLink;
   private readonly listeners = new Set<() => void>();
   private work: Promise<void> = Promise.resolve();
   private loading?: Promise<void>;
@@ -93,6 +95,18 @@ export class SyncController {
   constructor(private readonly deps: SyncDeps) {}
 
   getView = (): SyncView => this.view;
+
+  /**
+   * What a crash report must never carry: the paired server and the phone's token for it, and
+   * while a pairing runs, the server and code it pairs with (src/diagnostics).
+   */
+  privateValues = (): string[] => {
+    const values: string[] = [];
+    if (this.view.server) values.push(this.view.server);
+    if (this.pairing) values.push(this.pairing.server, this.pairing.token);
+    if (this.pairingWith) values.push(this.pairingWith.server, this.pairingWith.code);
+    return values;
+  };
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -131,6 +145,15 @@ export class SyncController {
    * saved. The first sync starts after that, on its own.
    */
   async pair(link: PairingLink): Promise<void> {
+    this.pairingWith = link;
+    try {
+      await this.pairWith(link);
+    } finally {
+      if (this.pairingWith === link) this.pairingWith = undefined;
+    }
+  }
+
+  private async pairWith(link: PairingLink): Promise<void> {
     // A known pairing is set aside before anything waits, so no further batch goes out.
     if (!this.pairing) await this.load().catch(() => undefined);
     // The earlier server gets nothing more: the run going now stops, and queued runs find no

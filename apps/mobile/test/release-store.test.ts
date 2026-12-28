@@ -36,7 +36,7 @@ else {
   }
 }
 const flag = (name) => rest[rest.indexOf(name) + 1];
-const secrets = ["ASC_API_KEY_P8", "ASC_API_KEY_ID", "ASC_API_ISSUER_ID", "GH_TOKEN"]
+const secrets = ["ASC_API_KEY_P8", "ASC_API_KEY_ID", "ASC_API_ISSUER_ID", "GH_TOKEN", "SENTRY_AUTH_TOKEN"]
   .filter((name) => process.env[name] !== undefined);
 const runtime = fs.existsSync("runtime.txt") ? fs.readFileSync("runtime.txt", "utf8").trim() : "native-runtime";
 // eas-cli refuses a flag its command doesn't have, so this does too, from eas-cli's own list.
@@ -70,7 +70,22 @@ if (command === "env:exec") {
 } else if (command === "submit") {
   console.error("::set-output name=built::from-the-upload");
   if (process.env.TEST_SUBMIT_FAILS) process.exit(5);
-} else if (!["update", "install"].includes(command)) process.exit(2);
+} else if (command === "update") {
+  // An export's Hermes bundle and its map, as eas update leaves them in dist for Sentry.
+  fs.mkdirSync("dist/_expo/static/js/ios", { recursive: true });
+  fs.writeFileSync("dist/_expo/static/js/ios/entry.hbc", "bytecode");
+  fs.writeFileSync("dist/_expo/static/js/ios/entry.hbc.map", JSON.stringify({ version: 3, sources: [], mappings: "", debugId: "00000000-0000-4000-8000-000000000001" }));
+} else if (command !== "install") process.exit(2);
+`;
+
+// Stands in for Sentry's CLI: records what it was asked and could see, and fails every upload.
+const FAKE_SENTRY_CLI = `#!/usr/bin/env node
+const fs = require("node:fs");
+if (process.argv[2] === "--version") { console.log("sentry-cli 3.0.0"); process.exit(0); }
+const seen = ["SENTRY_AUTH_TOKEN", "EXPO_TOKEN", "ASC_API_KEY_P8", "ASC_API_KEY_ID", "ASC_API_ISSUER_ID", "GH_TOKEN"]
+  .filter((name) => process.env[name] !== undefined);
+fs.appendFileSync(process.env.TEST_CALLS, JSON.stringify({ command: "sentry-cli", args: process.argv.slice(2), seen, token: process.env.SENTRY_AUTH_TOKEN }) + "\\n");
+process.exit(1);
 `;
 
 // Stands in for gh: answers a lookup of the build records with the deployments in TEST_RECORDS.
@@ -121,6 +136,8 @@ function setUp() {
     "preflight-config.mts",
     "eas-no-server-env.cjs",
     "store-build-info.mts",
+    "upload-sentry.sh",
+    "check-sentry-files.cjs",
   ]) {
     cpSync(new URL(`scripts/${script}`, mobile), join(cwd, "scripts", script));
   }
@@ -132,6 +149,7 @@ function setUp() {
   writeFileSync(ipa, storeIpa());
   writeFileSync(join(bin, "pnpm"), FAKE_PNPM, { mode: 0o755 });
   writeFileSync(join(bin, "gh"), FAKE_GH, { mode: 0o755 });
+  writeFileSync(join(bin, "sentry-cli"), FAKE_SENTRY_CLI, { mode: 0o755 });
 
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -183,7 +201,7 @@ function setUp() {
       : [];
     return { ...run, calls: made, output: readFileSync(output, "utf8") };
   };
-  return { work, cwd, git, release, easJson, ipa };
+  return { work, cwd, bin, git, release, easJson, ipa };
 }
 
 it.skipIf(process.platform === "win32")(
@@ -437,6 +455,66 @@ it.skipIf(process.platform === "win32")(
         expect(refused.stderr, key).toContain(message);
         expect(refused.calls, key).toEqual([]);
       }
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "uploads a fix's source maps to Sentry with the Sentry token alone, and ships even if that fails",
+  { timeout: 60_000 },
+  () => {
+    const { work, bin, git, release } = setUp();
+    try {
+      git("commit", "-q", "--allow-empty", "-m", "Fix");
+      git("update-ref", "refs/remotes/origin/main", "HEAD");
+      const finished = records("native-runtime");
+      const sentryCli = join(bin, "sentry-cli");
+
+      // Without the token, as in a fork, it says so and uploads nothing.
+      const without = release("ota", { TEST_RECORDS: finished, SENTRY_CLI_EXECUTABLE: sentryCli });
+      expect(without.status, without.stderr).toBe(0);
+      expect(without.stdout).toContain(
+        "::notice::No SENTRY_AUTH_TOKEN, so no source maps go to Sentry.",
+      );
+      expect(without.calls.some((call) => call.command === "sentry-cli")).toBe(false);
+
+      // With it, Sentry's CLI gets the update's bundle and map, and its failure only warns.
+      const failing = release("ota", {
+        TEST_RECORDS: finished,
+        SENTRY_AUTH_TOKEN: "sentry-token",
+        SENTRY_CLI_EXECUTABLE: sentryCli,
+      });
+      expect(failing.status, failing.stderr).toBe(0);
+      expect(failing.stdout).toContain(
+        "::warning::Uploading the update's source maps to Sentry failed.",
+      );
+      const upload = failing.calls.find((call) => call.command === "sentry-cli");
+      expect(upload.args.slice(0, 3)).toEqual(["sourcemaps", "upload", "--debug-id-reference"]);
+      // The Sentry token goes to Sentry's CLI and nothing else of the job's does.
+      expect(upload).toMatchObject({ token: "sentry-token", seen: ["SENTRY_AUTH_TOKEN"] });
+      // eas-cli and whatever it starts never see the Sentry token.
+      for (const call of failing.calls.filter((call) => call.secrets)) {
+        expect(call.secrets, call.command).toEqual([]);
+      }
+      expect(failing.calls.map((call) => call.command)).toContain("update");
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "never hands the Sentry token to eas-cli in a build",
+  { timeout: 60_000 },
+  () => {
+    const { work, release } = setUp();
+    try {
+      const build = release("build", { SENTRY_AUTH_TOKEN: "sentry-token" });
+      expect(build.status, build.stderr).toBe(0);
+      expect(build.calls.map((call) => call.command)).toEqual(["env:exec", "build", "submit"]);
+      for (const call of build.calls) expect(call.secrets, call.command).toEqual([]);
     } finally {
       rmSync(work, { recursive: true, force: true });
     }

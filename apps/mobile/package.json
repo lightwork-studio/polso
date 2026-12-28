@@ -37,6 +37,7 @@
     "react-native-tcp-socket": "6.4.3"
   },
   "devDependencies": {
+    "@sentry/core": "10.78.2",
     "@types/node": "^22.0.0",
     "@types/react": "~19.3.0",
     "eas-cli": "27.11.0"

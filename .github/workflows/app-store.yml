@@ -154,7 +154,7 @@ jobs:
           overwrite: true
           # The approval may take as long as GitHub waits for one.
           retention-days: 30
-      # The source map and dSYMs for Sentry. publish uploads them; this job has no token.
+      # The source map and dSYMs for Sentry. The sentry job uploads them; this job has no token.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: sentry-files
@@ -219,11 +219,6 @@ jobs:
         with:
           name: unsigned-app
           path: ${{ runner.temp }}/unsigned
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: steps.enabled.outputs.on == 'true'
-        with:
-          name: sentry-files
-          path: ${{ runner.temp }}/sentry
       - name: Sign and upload to App Store Connect
         id: publish
         if: steps.enabled.outputs.on == 'true'
@@ -236,9 +231,6 @@ jobs:
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
           POLSO_UNSIGNED_APP: ${{ runner.temp }}/unsigned/app.tar
-          POLSO_SENTRY_FILES: ${{ runner.temp }}/sentry/sentry.tar
-          # Uploads the build's source map and dSYMs to Sentry once App Store Connect has it.
-          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           RELEASE_TAG: ${{ needs.verify.outputs.tag }}
           POLSO_STORE_TAG_COMMIT: ${{ needs.verify.outputs.tag_commit }}
         run: ./scripts/release-store.sh "$RELEASE_TAG" build
@@ -271,6 +263,39 @@ jobs:
             -f ref="$SHA" -f environment=app-store -f task=ios-build \
             -f description="Polso $TAG build in App Store Connect" -f "payload[runtime]=$RUNTIME" \
             -f "payload[tag]=$TAG" -F auto_merge=false -F 'required_contexts[]'
+
+  # Uploads the new build's source map and debug symbols to Sentry, so its crash reports show
+  # readable code. A job of its own that holds the Sentry token and nothing else: the files come
+  # from the build job, which ran code from outside the lockfile, so they are never unpacked next
+  # to the App Store key. upload-sentry.sh checks them first; a failed upload only warns. The
+  # app-store environment asks for approval again, once App Store Connect has the build.
+  sentry:
+    needs: [verify, publish]
+    if: ${{ !cancelled() && needs.publish.outputs.built != '' }}
+    environment: app-store
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.verify.outputs.tag_commit }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sentry-files
+          path: ${{ runner.temp }}/sentry
+      - name: Upload the build's source map and debug symbols
+        working-directory: apps/mobile
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+        run: ./scripts/upload-sentry.sh build "$RUNNER_TEMP/sentry/sentry.tar"
 
   # Publishes an approved fix as an update. Needs no build and no App Store key.
   update:

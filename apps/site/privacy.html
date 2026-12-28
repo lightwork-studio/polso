@@ -40,7 +40,7 @@
           <li>Polso reads the Apple Health data you allow and never writes to or deletes from Health.</li>
           <li>Your Health data goes only where you send it: to AI agents you give your token to, and to a server you pair Polso with. I never receive it, unless you put it into a problem report yourself.</li>
           <li>Polso has no account, no ads and no tracking. Your Health data is never sold, used for advertising or shared for marketing.</li>
-          <li>Polso talks to services I use only to check for app updates, which also lets Expo count installations and failed launches (see App updates), and to send me anonymous crash reports through Sentry: the app’s version, your iPhone model and iOS version, where the error happened in the code and a random identifier for this installation, with no IP address, no location and no Health data (see Crash and problem reports).</li>
+          <li>Polso talks to services I use only to check for app updates, which also lets Expo count installations and failed launches (see App updates), and to send me anonymous crash reports through Sentry: the app’s version, your iPhone model and iOS version, where the error happened in the code, with no identifier for you or your iPhone, no IP address, no location and no Health data (see Crash and problem reports).</li>
           <li>A problem report goes only when you send one from Polso: your message, an email address if you add one, and a screenshot if you pick one, which may show Health data you choose to include.</li>
         </ul>
       </section>
@@ -131,13 +131,17 @@
           <strong>Sentry</strong>, stored in Sentry’s EU region in Frankfurt. A report holds the
           app’s version, build and over-the-air update, your iPhone model, iOS version and the
           device’s state at the time (such as free memory and storage), the type of error and where
-          in Polso’s code it happened, the time, and a random identifier for this installation of
-          Polso, which tells reports from one installation apart and counts how many crash. Before a
-          report leaves your iPhone, Polso removes every number, date, Health type name, quoted text,
-          address and token from the error’s message, and it adds no record of what you did in the
-          app beforehand, no screenshot of the screen and no name or account. Sentry sees your IP
-          address when the report arrives but doesn’t store it, nor the location it could derive
-          from it. I use crash reports to find and fix errors, which is my legitimate interest (Art. 6
+          in Polso’s code it happened, and the time. Polso adds no identifier for you, your iPhone or
+          this installation, and Sentry drops any its iOS library adds before it stores a report, so
+          reports can’t be told apart by who sent them. Polso sends no record of when you open it. For an error in Polso’s JavaScript code, Polso removes every
+          number, date, Health type name, quoted text, address and token from the error’s message
+          before the report leaves your iPhone. A crash in the iPhone’s native code is reported by
+          Sentry’s iOS library the next time you open Polso: it carries the error’s type and message,
+          where in the code it happened, and your iPhone model and iOS version. Before storing any
+          report, Sentry replaces the numbers in its error message and drops the device’s name and
+          identifiers. No report holds a record of what you did in the app beforehand, a screenshot
+          of the screen, or a name or account. Sentry sees your IP address when a report arrives but
+          doesn’t store it, nor the location it could derive from it. I use crash reports to find and fix errors, which is my legitimate interest (Art. 6
           (1) (f) GDPR). If you object, email me.
         </p>
         <p>

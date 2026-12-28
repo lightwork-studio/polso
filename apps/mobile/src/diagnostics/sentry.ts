@@ -3,22 +3,29 @@
 //
 // What a report may hold is decided in ./scrub: no Health data, no server address, no token, no
 // breadcrumbs, no user. Nothing here records how the app is used: no tracing, no replay, no
-// profiling, no screenshots of the screen.
+// profiling, no sessions, no screenshots of the screen.
 import * as Sentry from "@sentry/react-native";
 import Constants from "expo-constants";
 import { agentAccess } from "../mcp/runtime";
 import { syncController } from "../sync/runtime";
 import { sentryDsn, sentryOptions } from "./options";
-import { scrubFeedbackEvent } from "./scrub";
+import { scrubFeedbackEvents, secretForms } from "./scrub";
 
 /** The current secrets a message could contain, removed wherever they appear. */
-function liveSecrets(): string[] {
-  const secrets: string[] = [];
-  const token = agentAccess.getState().token;
-  if (token) secrets.push(token);
-  const server = syncController.getView().server;
-  if (server) secrets.push(server);
-  return secrets;
+const liveSecrets = () =>
+  secretForms([agentAccess.getState().token, ...syncController.privateValues()]);
+
+/** The user every report names: the same for everyone, so none can be told apart. */
+export const ANONYMOUS_USER = { id: "anonymous" };
+
+/**
+ * Takes what tells this phone apart off the native SDK's scope, which native crash reports are
+ * built from. Without a user, Sentry's iOS SDK names the installation's ID as the user; its app
+ * context holds a hash of the phone's vendor ID. The release (app ID, version and build) stays.
+ */
+function anonymizeNativeScope() {
+  Sentry.setUser(ANONYMOUS_USER);
+  Sentry.setContext("app", null);
 }
 
 let started = false;
@@ -29,15 +36,13 @@ export function startSentry(): boolean {
   const dsn = sentryDsn(Constants.expoConfig?.extra);
   if (!dsn) return false;
   const variant = String(Constants.expoConfig?.extra?.polsoVariant ?? "development");
-  Sentry.init(sentryOptions(dsn, variant, liveSecrets));
-  // Feedback events skip beforeSend; this runs after every other processor, so what the SDK added
-  // around the person's report is taken out last.
-  Sentry.addEventProcessor((event) =>
-    event.type === "feedback" ? scrubFeedbackEvent(event) : event,
-  );
+  Sentry.init(sentryOptions(dsn, variant, liveSecrets, anonymizeNativeScope));
+  // Feedback events skip beforeSend. A global-scope processor runs after every integration's,
+  // the device context's included, so what the SDK added around the person's report goes last.
+  Sentry.getGlobalScope().addEventProcessor(scrubFeedbackEvents);
   started = true;
   return true;
 }
 
-/** Whether a report can go to Sentry from this build. */
-export const reportsEnabled = () => started;
+/** Whether a report can go to Sentry from this build: the SDK runs with a client. */
+export const reportsEnabled = () => started && Sentry.getClient() !== undefined;

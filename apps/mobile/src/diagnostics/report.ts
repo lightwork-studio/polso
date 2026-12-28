@@ -9,9 +9,8 @@ export const MAX_MESSAGE = 4000;
 export const MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024;
 
 export interface Screenshot {
-  /** Base64, as the photo picker returns it. */
+  /** Base64, as the photo picker returns it: always a JPEG, whatever the photo was. */
   readonly base64: string;
-  readonly mimeType?: string;
 }
 
 export interface ReportDraft {
@@ -58,12 +57,6 @@ export const problemText: Record<DraftProblem, string> = {
   screenshotTooBig: "That screenshot is too large. Pick a smaller one.",
 };
 
-const EXTENSIONS: Record<string, string> = {
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "image/heic": "heic",
-};
-
 /** The report as Sentry's captureFeedback takes it. Throws if the draft can't be sent. */
 export function toFeedback(draft: ReportDraft): Feedback {
   const problem = draftProblem(draft);
@@ -71,11 +64,11 @@ export function toFeedback(draft: ReportDraft): Feedback {
   const email = draft.email.trim();
   const attachments: FeedbackAttachment[] = [];
   if (draft.screenshot) {
-    const contentType = draft.screenshot.mimeType ?? "image/jpeg";
+    // The picker's base64 is the picture encoded again as a JPEG, PNG and HEIC photos too.
     attachments.push({
-      filename: `screenshot.${EXTENSIONS[contentType] ?? "jpg"}`,
+      filename: "screenshot.jpg",
       data: new Uint8Array(Buffer.from(draft.screenshot.base64, "base64")),
-      contentType,
+      contentType: "image/jpeg",
     });
   }
   return { message: draft.message.trim(), ...(email && { email }), attachments };

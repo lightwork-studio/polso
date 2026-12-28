@@ -8,25 +8,26 @@ import {
   toFeedback,
 } from "../src/diagnostics/report";
 
-// A 1×1 PNG.
-const PNG =
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+// The start of a JPEG, as the photo picker hands over every picture, PNG and HEIC photos too.
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]).toString(
+  "base64",
+);
 
 describe("a problem report", () => {
   it("sends only what the person wrote, their email and the screenshot they picked", () => {
     const feedback = toFeedback({
       message: "  Sync stops after a minute  ",
       email: " tim@example.com ",
-      screenshot: { base64: PNG, mimeType: "image/png" },
+      screenshot: { base64: JPEG },
     });
     expect(feedback.message).toBe("Sync stops after a minute");
     expect(feedback.email).toBe("tim@example.com");
     expect(feedback.attachments).toHaveLength(1);
     const [attachment] = feedback.attachments;
-    expect(attachment?.filename).toBe("screenshot.png");
-    expect(attachment?.contentType).toBe("image/png");
-    // The PNG signature: the bytes are the picked image, decoded.
-    expect([...(attachment?.data.slice(0, 4) ?? [])]).toEqual([0x89, 0x50, 0x4e, 0x47]);
+    expect(attachment?.filename).toBe("screenshot.jpg");
+    expect(attachment?.contentType).toBe("image/jpeg");
+    // The JPEG signature: the bytes are the picked image, decoded.
+    expect([...(attachment?.data.slice(0, 3) ?? [])]).toEqual([0xff, 0xd8, 0xff]);
   });
 
   it("leaves the email out when there is none, and attaches nothing unless picked", () => {

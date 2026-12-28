@@ -2,7 +2,7 @@ import * as Sentry from "@sentry/react-native";
 import * as ImagePicker from "expo-image-picker";
 import { router, Stack } from "expo-router";
 import { useState } from "react";
-import { Image, Linking, StyleSheet, Text, TextInput, View } from "react-native";
+import { Image, Linking, StyleSheet, TextInput, View } from "react-native";
 import {
   draftProblem,
   mailtoLink,
@@ -53,11 +53,7 @@ export default function Report() {
     });
     const asset = result.canceled ? undefined : result.assets[0];
     if (!asset?.base64) return;
-    setScreenshot({
-      uri: asset.uri,
-      base64: asset.base64,
-      ...(asset.mimeType && { mimeType: asset.mimeType }),
-    });
+    setScreenshot({ uri: asset.uri, base64: asset.base64 });
   };
 
   const send = () => {
@@ -68,6 +64,8 @@ export default function Report() {
       void Linking.openURL(mailtoLink(message));
       return;
     }
+    // captureFeedback returns an ID even when no client would send it.
+    if (!reportsEnabled()) return setStep("failed");
     try {
       const feedback = toFeedback(draft);
       // The SDK queues it on the phone and sends it once there's a connection.
@@ -135,49 +133,55 @@ export default function Report() {
           />
         </View>
         <SectionFooter text="Leave out Health values unless the problem is about them." />
-        <SectionHeader title="Email (optional)" />
-        <View style={[styles.field, { backgroundColor: colors.card }]}>
-          <TextInput
-            accessibilityLabel="Email, optional"
-            value={email}
-            onChangeText={setEmail}
-            placeholder="So I can reply"
-            placeholderTextColor={colors.faint}
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="email-address"
-            textContentType="emailAddress"
-            style={[styles.line, { color: colors.text }]}
-          />
-        </View>
-        <SectionHeader title="Screenshot (optional)" />
-        <Group>
-          {screenshot ? (
-            <Row
-              label="Screenshot attached"
-              right={
-                <Image
-                  source={{ uri: screenshot.uri }}
-                  style={styles.thumb}
-                  accessibilityIgnoresInvertColors
+        {/* Without Sentry the report is an email: it comes from their address and can't carry the
+            screenshot, so neither is asked for here. */}
+        {enabled ? (
+          <>
+            <SectionHeader title="Email (optional)" />
+            <View style={[styles.field, { backgroundColor: colors.card }]}>
+              <TextInput
+                accessibilityLabel="Email, optional"
+                value={email}
+                onChangeText={setEmail}
+                placeholder="So I can reply"
+                placeholderTextColor={colors.faint}
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="email-address"
+                textContentType="emailAddress"
+                style={[styles.line, { color: colors.text }]}
+              />
+            </View>
+            <SectionHeader title="Screenshot (optional)" />
+            <Group>
+              {screenshot ? (
+                <Row
+                  label="Screenshot attached"
+                  right={
+                    <Image
+                      source={{ uri: screenshot.uri }}
+                      style={styles.thumb}
+                      accessibilityIgnoresInvertColors
+                    />
+                  }
                 />
-              }
+              ) : null}
+              {screenshot ? (
+                <Row
+                  label="Remove screenshot"
+                  kind="destructive"
+                  onPress={() => setScreenshot(undefined)}
+                />
+              ) : (
+                <Row label="Choose a screenshot…" kind="action" onPress={() => void pick()} />
+              )}
+            </Group>
+            <SectionFooter
+              tone="warn"
+              text="A screenshot can show your Health data. Check what it shows before you attach it."
             />
-          ) : null}
-          {screenshot ? (
-            <Row
-              label="Remove screenshot"
-              kind="destructive"
-              onPress={() => setScreenshot(undefined)}
-            />
-          ) : (
-            <Row label="Choose a screenshot…" kind="action" onPress={() => void pick()} />
-          )}
-        </Group>
-        <SectionFooter
-          tone="warn"
-          text="A screenshot can show your Health data. Check what it shows before you attach it."
-        />
+          </>
+        ) : null}
         {problem ? <SectionFooter tone="warn" text={problem} /> : null}
         <Spacer height={18} />
         <Button label={enabled ? "Send report" : "Email report"} onPress={send} />
@@ -185,7 +189,7 @@ export default function Report() {
           text={
             enabled
               ? "Goes to Polso's developer through Sentry, with the app's version, your iPhone model and iOS version. No Health data is added. The privacy policy at polso.timweb.app/privacy has the details."
-              : `Opens an email to ${SUPPORT_EMAIL}.`
+              : `Opens an email to ${SUPPORT_EMAIL} with what you wrote. If you attach a screenshot there, check what Health data it shows.`
           }
         />
       </GroupedScroll>
