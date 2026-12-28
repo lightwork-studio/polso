@@ -127,6 +127,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PREFLIGHT_SHA: ${{ steps.target.outputs.sha }}
           FORCE_BUILD: ${{ inputs.build == true }}
+          # Uploads an update's source maps to Sentry; the script hands it to nothing else.
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
         run: ./scripts/preflight.sh
 
   # Builds the app, unsigned, on a GitHub macOS runner, free for public repositories, instead of
@@ -152,13 +154,21 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Build the unsigned app
         working-directory: apps/mobile
-        run: ./scripts/build-app.sh preview "$RUNNER_TEMP/app.tar"
+        run: ./scripts/build-app.sh preview "$RUNNER_TEMP/app.tar" "$RUNNER_TEMP/sentry.tar"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: unsigned-app
           path: ${{ runner.temp }}/app.tar
           if-no-files-found: error
           # A re-run of this job replaces its own.
+          overwrite: true
+          retention-days: 3
+      # The source map and dSYMs for Sentry. publish uploads them; this job has no token.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sentry-files
+          path: ${{ runner.temp }}/sentry.tar
+          if-no-files-found: error
           overwrite: true
           retention-days: 3
 
@@ -191,6 +201,10 @@ jobs:
         with:
           name: unsigned-app
           path: ${{ runner.temp }}/unsigned
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sentry-files
+          path: ${{ runner.temp }}/sentry
       - name: Sign and submit to TestFlight, or publish an update
         id: publish
         working-directory: apps/mobile
@@ -209,6 +223,9 @@ jobs:
           PREFLIGHT_DECIDED: ${{ needs.decide.outputs.attempt == github.run_attempt }}
           FORCE_BUILD: ${{ inputs.build == true }}
           POLSO_UNSIGNED_APP: ${{ runner.temp }}/unsigned/app.tar
+          POLSO_SENTRY_FILES: ${{ runner.temp }}/sentry/sentry.tar
+          # Uploads the build's source map and dSYMs to Sentry once it's submitted.
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           POLSO_DECIDED_RUNTIME: ${{ needs.decide.outputs.runtime }}
           ENABLED: ${{ vars.POLSO_PREFLIGHT_ENABLED }}
         # Switching preflight off also stops a build made meanwhile.

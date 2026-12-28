@@ -2,7 +2,7 @@
 # Builds Polso Preview or Polso for iPhones without signing it, for the build jobs of the Preflight
 # and App Store workflows.
 #
-#   build-app.sh <preview|production> <output.tar>
+#   build-app.sh <preview|production> <output.tar> [<sentry.tar>]
 #
 # `preview` and `production` are build profiles in eas.json. A production build also needs
 # POLSO_STORE_VERSION, the version from the release tag.
@@ -11,13 +11,17 @@
 # it gets no credentials and refuses to run beside any. The workflow's publish job, which has them,
 # signs the result with scripts/sign-app.cjs and never builds anything itself.
 #
-# The archive holds the app and its crash symbols: <Name>.app and Symbols/.
+# The archive holds the app and its crash symbols: <Name>.app and Symbols/. The optional second
+# archive holds what Sentry needs to read crash reports from this build: the JavaScript bundle, its
+# source map with the bundle's debug ID, and the dSYMs. A job with SENTRY_AUTH_TOKEN uploads it
+# (scripts/upload-sentry.sh); the build itself uploads nothing.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
 profile="${1:-}"
 output="${2:-}"
+sentry_output="${3:-}"
 if [ "$profile" != preview ] && [ "$profile" != production ]; then
   echo "Expected preview or production, not '$profile'." >&2
   exit 1
@@ -26,7 +30,8 @@ fi
 if [ "$profile" = production ]; then
   : "${POLSO_STORE_VERSION:?A production build needs POLSO_STORE_VERSION}"
 fi
-for name in EXPO_TOKEN ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID GH_TOKEN GITHUB_TOKEN; do
+for name in EXPO_TOKEN ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID GH_TOKEN GITHUB_TOKEN \
+  SENTRY_AUTH_TOKEN; do
   if [ -n "${!name:-}" ]; then
     echo "$name is set: the native build must not run beside a credential." >&2
     exit 1
@@ -59,6 +64,13 @@ plutil -replace EXUpdatesRequestHeaders -json "{\"expo-channel-name\":\"$channel
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+# Sentry's Xcode phases would upload the source map and dSYMs; with no token here they only bundle.
+# React Native writes the source map where SOURCEMAP_FILE says, composed by our wrapper so it keeps
+# the bundle's debug ID.
+mkdir "$work/sentry"
+export SENTRY_DISABLE_AUTO_UPLOAD=true
+export SOURCEMAP_FILE="$work/sentry/main.jsbundle.map"
+export COMPOSE_SOURCEMAP_PATH="$PWD/scripts/compose-source-maps.cjs"
 (cd ios && LANG=en_US.UTF-8 pod install)
 workspace="$(echo ios/*.xcworkspace)"
 EXPO_UPDATES_FINGERPRINT_OVERRIDE="$runtime" EXPO_UPDATES_WORKFLOW_OVERRIDE=managed \
@@ -76,3 +88,14 @@ done
 # A tar keeps the files' modes, which workflow artifacts don't.
 COPYFILE_DISABLE=1 tar -cf "$output" -C "$work/out" .
 echo "Wrote the unsigned app to $output"
+
+if [ -n "$sentry_output" ]; then
+  if [ ! -f "$SOURCEMAP_FILE" ]; then
+    echo "The build wrote no source map at $SOURCEMAP_FILE." >&2
+    exit 1
+  fi
+  cp "$work/out/"*.app/main.jsbundle "$work/sentry/main.jsbundle"
+  cp -R "$work/app.xcarchive/dSYMs" "$work/sentry/dSYMs"
+  COPYFILE_DISABLE=1 tar -cf "$sentry_output" -C "$work/sentry" .
+  echo "Wrote the files for Sentry to $sentry_output"
+fi

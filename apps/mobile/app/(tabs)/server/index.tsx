@@ -151,6 +151,10 @@ export default function Server() {
               "Polso pairs only with https servers. Whoever runs the server can read everything Polso sends, so pair only with one you run or trust."
             }
           />
+          <SectionHeader title="Help" />
+          <Group>
+            <Row label="Report a problem…" kind="action" onPress={() => router.push("/report")} />
+          </Group>
         </GroupedScroll>
       </>
     );
@@ -210,6 +214,10 @@ export default function Server() {
         <Group>
           {syncing ? null : <Row label="Send everything again…" kind="action" onPress={resend} />}
           <Row label="Unpair…" kind="destructive" onPress={() => confirmUnpair(pairedServer)} />
+        </Group>
+        <SectionHeader title="Help" />
+        <Group>
+          <Row label="Report a problem…" kind="action" onPress={() => router.push("/report")} />
         </Group>
       </GroupedScroll>
     </>

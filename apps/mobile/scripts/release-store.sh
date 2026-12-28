@@ -30,7 +30,9 @@ asc_key="${ASC_API_KEY_P8:-}"
 asc_key_id="${ASC_API_KEY_ID:-}"
 asc_issuer_id="${ASC_API_ISSUER_ID:-}"
 gh_token="${GH_TOKEN:-}"
-unset ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID GH_TOKEN
+# Only scripts/upload-sentry.sh gets the Sentry token, after the release has shipped.
+sentry_token="${SENTRY_AUTH_TOKEN:-}"
+unset ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID GH_TOKEN SENTRY_AUTH_TOKEN
 repo="${GITHUB_REPOSITORY:-lightwork-studio/polso}"
 
 tag="${1:-}"
@@ -202,6 +204,7 @@ if [ "$mode" = ota ]; then
   eas update --channel production --platform ios --environment production \
     --message "$tag $commit $(git log -1 --format=%s)" --non-interactive
   report "Commit $short published to $tag's store builds as an update on production."
+  SENTRY_AUTH_TOKEN="$sentry_token" ./scripts/upload-sentry.sh update dist
   exit 0
 fi
 
@@ -248,6 +251,9 @@ KEY_PATH="$key" KEY_ID="$asc_key_id" ISSUER_ID="$asc_issuer_id" node -e '
   fs.writeFileSync("eas.json", JSON.stringify(config, null, 2) + "\n");
 '
 eas submit --platform ios --profile production --path "$ipa" --non-interactive
+if [ -n "${POLSO_SENTRY_FILES:-}" ]; then
+  SENTRY_AUTH_TOKEN="$sentry_token" ./scripts/upload-sentry.sh build "$POLSO_SENTRY_FILES"
+fi
 # Reported only once App Store Connect has it, with the runtime built into the app (checked above),
 # so the record job records it and fixes for this runtime can find it.
 printf 'built=%s\n' "$runtime" >> "$GITHUB_OUTPUT"

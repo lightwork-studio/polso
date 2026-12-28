@@ -105,7 +105,10 @@ describe("the Screenshots workflow", () => {
     const script = read("../scripts/screenshots.sh");
     expect(script).toContain("export POLSO_APP_VARIANT=development\n");
     expect(script).toContain("export POLSO_SCREENSHOTS=1\n");
-    expect(script).not.toMatch(/eas |submit|upload|altool/);
+    // The one mention of an upload is the line that turns Sentry's Xcode uploads off.
+    const off = "export SENTRY_DISABLE_AUTO_UPLOAD=true\n";
+    expect(script).toContain(off);
+    expect(script.replace(off, "")).not.toMatch(/eas |submit|upload|altool/i);
   });
 });
 

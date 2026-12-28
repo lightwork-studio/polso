@@ -80,7 +80,7 @@ it("hands the release credentials only to the steps that check or use them", () 
   // to checkout and pnpm install too; and no expression hands over every secret at once. GitHub
   // expressions ignore case, so the checks do too.
   const lines = workflow.split("\n").filter((line) => /secrets\b.*\}\}/i.test(line));
-  expect(lines).toHaveLength(9);
+  expect(lines).toHaveLength(11);
   for (const line of lines) expect(line).toMatch(/^ {10}([A-Z0-9_]+): \$\{\{ secrets\.\1 \}\}$/);
   expect(workflow).not.toMatch(/tojson\(\s*secrets|secrets\s*\[|secrets:\s*inherit/i);
 });

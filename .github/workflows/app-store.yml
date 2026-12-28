@@ -144,7 +144,7 @@ jobs:
         working-directory: apps/mobile
         env:
           RELEASE_TAG: ${{ needs.verify.outputs.tag }}
-        run: POLSO_STORE_VERSION="${RELEASE_TAG#v}" ./scripts/build-app.sh production "$RUNNER_TEMP/app.tar"
+        run: POLSO_STORE_VERSION="${RELEASE_TAG#v}" ./scripts/build-app.sh production "$RUNNER_TEMP/app.tar" "$RUNNER_TEMP/sentry.tar"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: unsigned-app
@@ -153,6 +153,14 @@ jobs:
           # A re-run of this job replaces its own.
           overwrite: true
           # The approval may take as long as GitHub waits for one.
+          retention-days: 30
+      # The source map and dSYMs for Sentry. publish uploads them; this job has no token.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sentry-files
+          path: ${{ runner.temp }}/sentry.tar
+          if-no-files-found: error
+          overwrite: true
           retention-days: 30
 
   # Signs that app and uploads it to App Store Connect. Never runs pod install or the native build.
@@ -211,6 +219,11 @@ jobs:
         with:
           name: unsigned-app
           path: ${{ runner.temp }}/unsigned
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.enabled.outputs.on == 'true'
+        with:
+          name: sentry-files
+          path: ${{ runner.temp }}/sentry
       - name: Sign and upload to App Store Connect
         id: publish
         if: steps.enabled.outputs.on == 'true'
@@ -223,6 +236,9 @@ jobs:
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
           POLSO_UNSIGNED_APP: ${{ runner.temp }}/unsigned/app.tar
+          POLSO_SENTRY_FILES: ${{ runner.temp }}/sentry/sentry.tar
+          # Uploads the build's source map and dSYMs to Sentry once App Store Connect has it.
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           RELEASE_TAG: ${{ needs.verify.outputs.tag }}
           POLSO_STORE_TAG_COMMIT: ${{ needs.verify.outputs.tag_commit }}
         run: ./scripts/release-store.sh "$RELEASE_TAG" build
@@ -311,4 +327,6 @@ jobs:
           RELEASE_TAG: ${{ needs.verify.outputs.tag }}
           POLSO_STORE_TAG_COMMIT: ${{ needs.verify.outputs.tag_commit }}
           POLSO_APPROVED_STORE_TAG: ${{ vars.POLSO_APPROVED_STORE_TAG }}
+          # Uploads the fix's source maps to Sentry; the script hands it to nothing else.
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
         run: ./scripts/release-store.sh "$RELEASE_TAG" ota
